@@ -3,43 +3,52 @@ using Nautilus.Sng;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using System;
 
 namespace Nautilus
 {
     public static class SngDecode
     {
-        public static async Task DecodeSng(Stream sngStream, string folderOutPath)
+        public static async Task DecodeSng(
+    Stream sngStream, string folderOutPath)
         {
-            // ✅ No need to wrap sngStream in MemoryStream—it’s already a stream!
-            SngFile sngFile = SngSerializer.LoadSngFile(sngStream);
+            using (var sngFile = SngSerializer.LoadSngFile(sngStream))
+            {
+                var root = Path.GetFullPath(folderOutPath);
 
-            if (!Directory.Exists(folderOutPath))
+                Directory.CreateDirectory(root);
+
+                var rootPrefix = root.TrimEnd(
+                    Path.DirectorySeparatorChar,
+                    Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+
+                SerializeMetadata(
+                    sngFile, Path.Combine(root, "song.ini"));
+
+                foreach (var pair in sngFile.Files)
                 {
-                    Directory.CreateDirectory(folderOutPath);
-                }
+                    var relative = pair.Key.Replace('\\', '/');
 
-                // create ini file from metadata
-                SerializeMetadata(sngFile, Path.Combine(folderOutPath, "song.ini"));
+                    var filePath = Path.GetFullPath(
+                        Path.Combine(root, relative));
 
-                // iterate through files and save them to disk
-                // Iterate through files and save them to disk
-                foreach (KeyValuePair<string, NativeByteArray> pair in sngFile.Files) // ✅ Fix: Use KeyValuePair explicitly
-                {
-                    string name = pair.Key;   // ✅ Fix: Extract key explicitly
-                    NativeByteArray data = pair.Value; // ✅ Fix: Extract value explicitly
-
-                    var filePath = Path.Combine(folderOutPath, Path.Combine(name.Split('/'))); // ✅ Fix: Ensure cross-platform path handling
-                    var folder = Path.GetDirectoryName(filePath);
-
-                    if (!Directory.Exists(folder))
+                    if (!filePath.StartsWith(
+                        rootPrefix, StringComparison.OrdinalIgnoreCase))
                     {
-                        Directory.CreateDirectory(folder);
+                        throw new InvalidDataException(
+                            "Invalid SNG archive path: " + pair.Key);
                     }
 
-                    await data.WriteToFileAsync(filePath);
+                    Directory.CreateDirectory(
+                        Path.GetDirectoryName(filePath));
+
+                    await pair.Value.WriteToFileAsync(filePath)
+                        .ConfigureAwait(true);
                 }
             }
-        
+        }
+
         private static void SerializeMetadata(SngFile sngFile, string savePath)
         {
             KnownKeys.ValidateKeys(sngFile.Metadata);

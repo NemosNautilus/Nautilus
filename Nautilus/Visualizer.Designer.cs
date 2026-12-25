@@ -139,13 +139,10 @@ namespace Nautilus
             this.menuStrip1 = new System.Windows.Forms.MenuStrip();
             this.toolsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.exportGHWTDEAudio = new System.Windows.Forms.ToolStripMenuItem();
-            this.allowAccessToGHWTDE = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripMenuItem1 = new System.Windows.Forms.ToolStripSeparator();
-            this.exportPowerGigAudio = new System.Windows.Forms.ToolStripMenuItem();
-            this.allowAccessToPowerGig = new System.Windows.Forms.ToolStripMenuItem();
-            this.toolStripMenuItem2 = new System.Windows.Forms.ToolStripSeparator();
             this.exportBandFuseAudio = new System.Windows.Forms.ToolStripMenuItem();
-            this.allowAccessToBandFuse = new System.Windows.Forms.ToolStripMenuItem();
+            this.toolStripMenuItem2 = new System.Windows.Forms.ToolStripSeparator();
+            this.exportPowerGigAudio = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripMenuItem3 = new System.Windows.Forms.ToolStripSeparator();
             this.exportYARGAudio = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripMenuItem4 = new System.Windows.Forms.ToolStripSeparator();
@@ -179,9 +176,7 @@ namespace Nautilus
             this.audioProcessor = new System.ComponentModel.BackgroundWorker();
             this.uploader = new System.ComponentModel.BackgroundWorker();
             this.ghwtdeWorker = new System.ComponentModel.BackgroundWorker();
-            this.fnfWorker = new System.ComponentModel.BackgroundWorker();
             this.powerGigWorker = new System.ComponentModel.BackgroundWorker();
-            this.bandFuseWorker = new System.ComponentModel.BackgroundWorker();
             this.lblLyrics = new System.Windows.Forms.Label();
             this.picWorking = new System.Windows.Forms.PictureBox();
             this.picIcon2 = new System.Windows.Forms.PictureBox();
@@ -1154,14 +1149,14 @@ namespace Nautilus
             // picLastFM
             // 
             this.picLastFM.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.picLastFM.Image = global::Nautilus.Properties.Resources.lastfm;
+            this.picLastFM.Image = global::Nautilus.Properties.Resources.itunes;
             this.picLastFM.Location = new System.Drawing.Point(17, 480);
             this.picLastFM.Name = "picLastFM";
             this.picLastFM.Size = new System.Drawing.Size(35, 35);
             this.picLastFM.SizeMode = System.Windows.Forms.PictureBoxSizeMode.StretchImage;
             this.picLastFM.TabIndex = 66;
             this.picLastFM.TabStop = false;
-            this.toolTip1.SetToolTip(this.picLastFM, "Download album art from last.fm");
+            this.toolTip1.SetToolTip(this.picLastFM, "Attempt to download album art from iTunes");
             this.picLastFM.MouseClick += new System.Windows.Forms.MouseEventHandler(this.picLastFM_MouseClick);
             // 
             // picLogo
@@ -1626,13 +1621,10 @@ namespace Nautilus
             // 
             this.toolsToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.exportGHWTDEAudio,
-            this.allowAccessToGHWTDE,
             this.toolStripMenuItem1,
-            this.exportPowerGigAudio,
-            this.allowAccessToPowerGig,
-            this.toolStripMenuItem2,
             this.exportBandFuseAudio,
-            this.allowAccessToBandFuse,
+            this.toolStripMenuItem2,
+            this.exportPowerGigAudio,
             this.toolStripMenuItem3,
             this.exportYARGAudio,
             this.toolStripMenuItem4,
@@ -1646,71 +1638,44 @@ namespace Nautilus
             this.exportGHWTDEAudio.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.exportGHWTDEAudio.CheckOnClick = true;
             this.exportGHWTDEAudio.Name = "exportGHWTDEAudio";
-            this.exportGHWTDEAudio.Size = new System.Drawing.Size(302, 22);
+            this.exportGHWTDEAudio.Size = new System.Drawing.Size(294, 22);
             this.exportGHWTDEAudio.Text = "Export GHWT:DE audio as stereo file";
             this.exportGHWTDEAudio.Click += new System.EventHandler(this.exportGHWTDEAudio_Click);
-            // 
-            // allowAccessToGHWTDE
-            // 
-            this.allowAccessToGHWTDE.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.allowAccessToGHWTDE.CheckOnClick = true;
-            this.allowAccessToGHWTDE.Name = "allowAccessToGHWTDE";
-            this.allowAccessToGHWTDE.Size = new System.Drawing.Size(302, 22);
-            this.allowAccessToGHWTDE.Text = "Allow access to GHWT:DE multitrack audio";
-            this.allowAccessToGHWTDE.Click += new System.EventHandler(this.allowAccessToGHWTDE_Click);
             // 
             // toolStripMenuItem1
             // 
             this.toolStripMenuItem1.Name = "toolStripMenuItem1";
-            this.toolStripMenuItem1.Size = new System.Drawing.Size(299, 6);
+            this.toolStripMenuItem1.Size = new System.Drawing.Size(291, 6);
             this.toolStripMenuItem1.Paint += new System.Windows.Forms.PaintEventHandler(this.mnuToolStripSeparator_Custom_Paint);
-            // 
-            // exportPowerGigAudio
-            // 
-            this.exportPowerGigAudio.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.exportPowerGigAudio.CheckOnClick = true;
-            this.exportPowerGigAudio.Name = "exportPowerGigAudio";
-            this.exportPowerGigAudio.Size = new System.Drawing.Size(302, 22);
-            this.exportPowerGigAudio.Text = "Export Power Gig audio as stereo file";
-            this.exportPowerGigAudio.Click += new System.EventHandler(this.exportPowerGigAudio_Click);
-            // 
-            // allowAccessToPowerGig
-            // 
-            this.allowAccessToPowerGig.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.allowAccessToPowerGig.CheckOnClick = true;
-            this.allowAccessToPowerGig.Name = "allowAccessToPowerGig";
-            this.allowAccessToPowerGig.Size = new System.Drawing.Size(302, 22);
-            this.allowAccessToPowerGig.Text = "Allow access to Power Gig multitrack audio";
-            this.allowAccessToPowerGig.Click += new System.EventHandler(this.allowAccessToPowerGig_Click);
-            // 
-            // toolStripMenuItem2
-            // 
-            this.toolStripMenuItem2.Name = "toolStripMenuItem2";
-            this.toolStripMenuItem2.Size = new System.Drawing.Size(299, 6);
-            this.toolStripMenuItem2.Paint += new System.Windows.Forms.PaintEventHandler(this.mnuToolStripSeparator_Custom_Paint);
             // 
             // exportBandFuseAudio
             // 
             this.exportBandFuseAudio.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.exportBandFuseAudio.CheckOnClick = true;
             this.exportBandFuseAudio.Name = "exportBandFuseAudio";
-            this.exportBandFuseAudio.Size = new System.Drawing.Size(302, 22);
+            this.exportBandFuseAudio.Size = new System.Drawing.Size(294, 22);
             this.exportBandFuseAudio.Text = "Export BandFuse audio as stereo file";
             this.exportBandFuseAudio.Click += new System.EventHandler(this.exportBandFuseAudio_Click);
             // 
-            // allowAccessToBandFuse
+            // toolStripMenuItem2
             // 
-            this.allowAccessToBandFuse.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.allowAccessToBandFuse.CheckOnClick = true;
-            this.allowAccessToBandFuse.Name = "allowAccessToBandFuse";
-            this.allowAccessToBandFuse.Size = new System.Drawing.Size(302, 22);
-            this.allowAccessToBandFuse.Text = "Allow access to BandFuse multitrack audio";
-            this.allowAccessToBandFuse.Click += new System.EventHandler(this.allowAccessToBandFuse_Click);
+            this.toolStripMenuItem2.Name = "toolStripMenuItem2";
+            this.toolStripMenuItem2.Size = new System.Drawing.Size(291, 6);
+            this.toolStripMenuItem2.Paint += new System.Windows.Forms.PaintEventHandler(this.mnuToolStripSeparator_Custom_Paint);
+            // 
+            // exportPowerGigAudio
+            // 
+            this.exportPowerGigAudio.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
+            this.exportPowerGigAudio.CheckOnClick = true;
+            this.exportPowerGigAudio.Name = "exportPowerGigAudio";
+            this.exportPowerGigAudio.Size = new System.Drawing.Size(294, 22);
+            this.exportPowerGigAudio.Text = "Export Power Gig audio as stereo file";
+            this.exportPowerGigAudio.Click += new System.EventHandler(this.exportPowerGigAudio_Click);
             // 
             // toolStripMenuItem3
             // 
             this.toolStripMenuItem3.Name = "toolStripMenuItem3";
-            this.toolStripMenuItem3.Size = new System.Drawing.Size(299, 6);
+            this.toolStripMenuItem3.Size = new System.Drawing.Size(291, 6);
             this.toolStripMenuItem3.Paint += new System.Windows.Forms.PaintEventHandler(this.mnuToolStripSeparator_Custom_Paint);
             // 
             // exportYARGAudio
@@ -1718,14 +1683,14 @@ namespace Nautilus
             this.exportYARGAudio.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.exportYARGAudio.CheckOnClick = true;
             this.exportYARGAudio.Name = "exportYARGAudio";
-            this.exportYARGAudio.Size = new System.Drawing.Size(302, 22);
+            this.exportYARGAudio.Size = new System.Drawing.Size(294, 22);
             this.exportYARGAudio.Text = "Export YARG audio as stereo file";
             this.exportYARGAudio.Click += new System.EventHandler(this.exportYARGAudio_Click);
             // 
             // toolStripMenuItem4
             // 
             this.toolStripMenuItem4.Name = "toolStripMenuItem4";
-            this.toolStripMenuItem4.Size = new System.Drawing.Size(299, 6);
+            this.toolStripMenuItem4.Size = new System.Drawing.Size(291, 6);
             this.toolStripMenuItem4.Paint += new System.Windows.Forms.PaintEventHandler(this.mnuToolStripSeparator_Custom_Paint);
             // 
             // exportFNFAudio
@@ -1733,7 +1698,7 @@ namespace Nautilus
             this.exportFNFAudio.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.exportFNFAudio.CheckOnClick = true;
             this.exportFNFAudio.Name = "exportFNFAudio";
-            this.exportFNFAudio.Size = new System.Drawing.Size(302, 22);
+            this.exportFNFAudio.Size = new System.Drawing.Size(294, 22);
             this.exportFNFAudio.Text = "Export Fortnite Festival audio as stereo file";
             this.exportFNFAudio.Click += new System.EventHandler(this.exportFNFAudio_Click);
             // 
@@ -1974,47 +1939,12 @@ namespace Nautilus
             this.picSpect.TabIndex = 43;
             this.picSpect.TabStop = false;
             // 
-            // audioProcessor
-            // 
-            this.audioProcessor.WorkerReportsProgress = true;
-            this.audioProcessor.WorkerSupportsCancellation = true;
-            this.audioProcessor.DoWork += new System.ComponentModel.DoWorkEventHandler(this.backgroundWorker1_DoWork);
-            this.audioProcessor.RunWorkerCompleted += new System.ComponentModel.RunWorkerCompletedEventHandler(this.backgroundWorker1_RunWorkerCompleted);
-            // 
             // uploader
             // 
             this.uploader.WorkerReportsProgress = true;
             this.uploader.WorkerSupportsCancellation = true;
             this.uploader.DoWork += new System.ComponentModel.DoWorkEventHandler(this.backgroundWorker2_DoWork);
             this.uploader.RunWorkerCompleted += new System.ComponentModel.RunWorkerCompletedEventHandler(this.backgroundWorker2_RunWorkerCompleted);
-            // 
-            // ghwtdeWorker
-            // 
-            this.ghwtdeWorker.WorkerReportsProgress = true;
-            this.ghwtdeWorker.WorkerSupportsCancellation = true;
-            this.ghwtdeWorker.DoWork += new System.ComponentModel.DoWorkEventHandler(this.ghwtdeWorker_DoWork);
-            this.ghwtdeWorker.RunWorkerCompleted += new System.ComponentModel.RunWorkerCompletedEventHandler(this.ghwtdeWorker_RunWorkerCompleted);
-            // 
-            // fnfWorker
-            // 
-            this.fnfWorker.WorkerReportsProgress = true;
-            this.fnfWorker.WorkerSupportsCancellation = true;
-            this.fnfWorker.DoWork += new System.ComponentModel.DoWorkEventHandler(this.fnfWorker_DoWork);
-            this.fnfWorker.RunWorkerCompleted += new System.ComponentModel.RunWorkerCompletedEventHandler(this.fnfWorker_RunWorkerCompleted);
-            // 
-            // powerGigWorker
-            // 
-            this.powerGigWorker.WorkerReportsProgress = true;
-            this.powerGigWorker.WorkerSupportsCancellation = true;
-            this.powerGigWorker.DoWork += new System.ComponentModel.DoWorkEventHandler(this.powerGigWorker_DoWork);
-            this.powerGigWorker.RunWorkerCompleted += new System.ComponentModel.RunWorkerCompletedEventHandler(this.powerGigWorker_RunWorkerCompleted);
-            // 
-            // bandFuseWorker
-            // 
-            this.bandFuseWorker.WorkerReportsProgress = true;
-            this.bandFuseWorker.WorkerSupportsCancellation = true;
-            this.bandFuseWorker.DoWork += new System.ComponentModel.DoWorkEventHandler(this.bandFuseWorker_DoWork);
-            this.bandFuseWorker.RunWorkerCompleted += new System.ComponentModel.RunWorkerCompletedEventHandler(this.bandFuseWorker_RunWorkerCompleted);
             // 
             // lblLyrics
             // 
@@ -2319,18 +2249,13 @@ namespace Nautilus
         private ContextMenuStrip contextMenuStrip2;
         private ToolStripMenuItem toolStripClearIcons;
         private System.ComponentModel.BackgroundWorker ghwtdeWorker;
-        private System.ComponentModel.BackgroundWorker fnfWorker;
         private ToolStripMenuItem toolsToolStripMenuItem;
         private ToolStripMenuItem exportGHWTDEAudio;
-        private ToolStripMenuItem allowAccessToGHWTDE;
         private System.ComponentModel.BackgroundWorker powerGigWorker;
         private ToolStripSeparator toolStripMenuItem1;
         private ToolStripMenuItem exportPowerGigAudio;
-        private ToolStripMenuItem allowAccessToPowerGig;
-        private System.ComponentModel.BackgroundWorker bandFuseWorker;
         private ToolStripSeparator toolStripMenuItem2;
         private ToolStripMenuItem exportBandFuseAudio;
-        private ToolStripMenuItem allowAccessToBandFuse;
         private ToolStripSeparator toolStripMenuItem3;
         private ToolStripMenuItem exportYARGAudio;
         private ToolStripSeparator toolStripMenuItem4;

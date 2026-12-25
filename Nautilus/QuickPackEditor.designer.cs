@@ -80,6 +80,7 @@
             this.backgroundWorker2 = new System.ComponentModel.BackgroundWorker();
             this.backgroundWorker3 = new System.ComponentModel.BackgroundWorker();
             this.backgroundWorker4 = new System.ComponentModel.BackgroundWorker();
+            this.backgroundWorker5 = new System.ComponentModel.BackgroundWorker();
             this.contextMenuStrip1.SuspendLayout();
             this.contextMenuStrip2.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.PackageImage)).BeginInit();
@@ -650,6 +651,13 @@
             // 
             this.backgroundWorker4.DoWork += new System.ComponentModel.DoWorkEventHandler(this.backgroundWorker4_DoWork);
             // 
+            // backgroundWorker5
+            // 
+            this.backgroundWorker5.WorkerReportsProgress = true;
+            this.backgroundWorker5.WorkerSupportsCancellation = true;
+            this.backgroundWorker5.DoWork += new System.ComponentModel.DoWorkEventHandler(this.backgroundWorker5_DoWork);
+            this.backgroundWorker5.RunWorkerCompleted += new System.ComponentModel.RunWorkerCompletedEventHandler(this.backgroundWorker5_RunWorkerCompleted);
+            // 
             // QuickPackEditor
             // 
             this.AllowDrop = true;
@@ -755,5 +763,6 @@
         private System.Windows.Forms.ToolStripMenuItem signAsCON;
         private System.Windows.Forms.ToolStripMenuItem signAsLIVE;
         private System.Windows.Forms.ToolStripMenuItem useArtistSongShortName;
+        private System.ComponentModel.BackgroundWorker backgroundWorker5;
     }
 }

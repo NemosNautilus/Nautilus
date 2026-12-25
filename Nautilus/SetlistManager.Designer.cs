@@ -72,6 +72,7 @@
             this.PanelSearch = new System.Windows.Forms.Panel();
             this.contextMenuStrip1 = new System.Windows.Forms.ContextMenuStrip(this.components);
             this.dONOTPRINT = new System.Windows.Forms.ToolStripMenuItem();
+            this.markAsSpecial = new System.Windows.Forms.ToolStripMenuItem();
             this.deleteSelectedToolStrip = new System.Windows.Forms.ToolStripMenuItem();
             this.contextSeparator0 = new System.Windows.Forms.ToolStripSeparator();
             this.openLinkInBrowser = new System.Windows.Forms.ToolStripMenuItem();
@@ -357,7 +358,6 @@
             this.youtubeTmr = new System.Windows.Forms.Timer(this.components);
             this.lyricsTmr = new System.Windows.Forms.Timer(this.components);
             this.picGame = new System.Windows.Forms.PictureBox();
-            this.markAsSpecial = new System.Windows.Forms.ToolStripMenuItem();
             this.tabHolder.SuspendLayout();
             this.contextMenuStrip2.SuspendLayout();
             this.tabSetlist.SuspendLayout();
@@ -1006,7 +1006,7 @@
             this.alternateColor,
             this.backgroundColor});
             this.contextMenuStrip1.Name = "contextMenuStrip1";
-            this.contextMenuStrip1.Size = new System.Drawing.Size(203, 330);
+            this.contextMenuStrip1.Size = new System.Drawing.Size(203, 308);
             this.contextMenuStrip1.Opening += new System.ComponentModel.CancelEventHandler(this.contextMenuStrip1_Opening);
             // 
             // dONOTPRINT
@@ -1017,6 +1017,15 @@
             this.dONOTPRINT.Size = new System.Drawing.Size(202, 22);
             this.dONOTPRINT.Text = "Do Not Export";
             this.dONOTPRINT.Click += new System.EventHandler(this.dONOTPRINT_Click);
+            // 
+            // markAsSpecial
+            // 
+            this.markAsSpecial.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
+            this.markAsSpecial.CheckOnClick = true;
+            this.markAsSpecial.Name = "markAsSpecial";
+            this.markAsSpecial.Size = new System.Drawing.Size(202, 22);
+            this.markAsSpecial.Text = "Mark as Special";
+            this.markAsSpecial.Click += new System.EventHandler(this.markAsSpecial_Click);
             // 
             // deleteSelectedToolStrip
             // 
@@ -3375,7 +3384,7 @@
             // 
             this.rB4XOne.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.rB4XOne.Name = "rB4XOne";
-            this.rB4XOne.Size = new System.Drawing.Size(157, 22);
+            this.rB4XOne.Size = new System.Drawing.Size(156, 22);
             this.rB4XOne.Text = "RB4 (Xbox One)";
             this.rB4XOne.Click += new System.EventHandler(this.rB4XOne_Click);
             // 
@@ -3383,21 +3392,21 @@
             // 
             this.rB4PS4.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.rB4PS4.Name = "rB4PS4";
-            this.rB4PS4.Size = new System.Drawing.Size(157, 22);
+            this.rB4PS4.Size = new System.Drawing.Size(156, 22);
             this.rB4PS4.Text = "RB4 (PS4)";
             this.rB4PS4.Click += new System.EventHandler(this.rB4PS4_Click);
             // 
             // toolStripMenuItem11
             // 
             this.toolStripMenuItem11.Name = "toolStripMenuItem11";
-            this.toolStripMenuItem11.Size = new System.Drawing.Size(154, 6);
+            this.toolStripMenuItem11.Size = new System.Drawing.Size(153, 6);
             // 
             // rB3X360
             // 
             this.rB3X360.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.rB3X360.Enabled = false;
             this.rB3X360.Name = "rB3X360";
-            this.rB3X360.Size = new System.Drawing.Size(157, 22);
+            this.rB3X360.Size = new System.Drawing.Size(156, 22);
             this.rB3X360.Text = "RB3 (Xbox 360)";
             this.rB3X360.Click += new System.EventHandler(this.rB3ToolStrip_Click);
             // 
@@ -3406,7 +3415,7 @@
             this.rB3PS3.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.rB3PS3.Enabled = false;
             this.rB3PS3.Name = "rB3PS3";
-            this.rB3PS3.Size = new System.Drawing.Size(157, 22);
+            this.rB3PS3.Size = new System.Drawing.Size(156, 22);
             this.rB3PS3.Text = "RB3 (PS3)";
             this.rB3PS3.Click += new System.EventHandler(this.rB3PS3_Click);
             // 
@@ -3415,21 +3424,21 @@
             this.rB3Wii.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.rB3Wii.Enabled = false;
             this.rB3Wii.Name = "rB3Wii";
-            this.rB3Wii.Size = new System.Drawing.Size(157, 22);
+            this.rB3Wii.Size = new System.Drawing.Size(156, 22);
             this.rB3Wii.Text = "RB3 (Wii)";
             this.rB3Wii.Click += new System.EventHandler(this.rB3Wii_Click);
             // 
             // toolStripMenuItem10
             // 
             this.toolStripMenuItem10.Name = "toolStripMenuItem10";
-            this.toolStripMenuItem10.Size = new System.Drawing.Size(154, 6);
+            this.toolStripMenuItem10.Size = new System.Drawing.Size(153, 6);
             // 
             // blitzX360
             // 
             this.blitzX360.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.blitzX360.Enabled = false;
             this.blitzX360.Name = "blitzX360";
-            this.blitzX360.Size = new System.Drawing.Size(157, 22);
+            this.blitzX360.Size = new System.Drawing.Size(156, 22);
             this.blitzX360.Text = "Blitz (Xbox 360)";
             this.blitzX360.Click += new System.EventHandler(this.blitzToolStrip_Click);
             // 
@@ -3438,21 +3447,21 @@
             this.blitzPS3.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.blitzPS3.Enabled = false;
             this.blitzPS3.Name = "blitzPS3";
-            this.blitzPS3.Size = new System.Drawing.Size(157, 22);
+            this.blitzPS3.Size = new System.Drawing.Size(156, 22);
             this.blitzPS3.Text = "Blitz (PS3)";
             this.blitzPS3.Click += new System.EventHandler(this.blitzPS3_Click);
             // 
             // toolStripMenuItem16
             // 
             this.toolStripMenuItem16.Name = "toolStripMenuItem16";
-            this.toolStripMenuItem16.Size = new System.Drawing.Size(154, 6);
+            this.toolStripMenuItem16.Size = new System.Drawing.Size(153, 6);
             // 
             // yARGToolStripMenuItem
             // 
             this.yARGToolStripMenuItem.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.yARGToolStripMenuItem.Enabled = false;
             this.yARGToolStripMenuItem.Name = "yARGToolStripMenuItem";
-            this.yARGToolStripMenuItem.Size = new System.Drawing.Size(157, 22);
+            this.yARGToolStripMenuItem.Size = new System.Drawing.Size(156, 22);
             this.yARGToolStripMenuItem.Text = "YARG";
             this.yARGToolStripMenuItem.Click += new System.EventHandler(this.yARGToolStripMenuItem_Click);
             // 
@@ -3461,7 +3470,7 @@
             this.cloneHeroToolStripMenuItem.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.cloneHeroToolStripMenuItem.Enabled = false;
             this.cloneHeroToolStripMenuItem.Name = "cloneHeroToolStripMenuItem";
-            this.cloneHeroToolStripMenuItem.Size = new System.Drawing.Size(157, 22);
+            this.cloneHeroToolStripMenuItem.Size = new System.Drawing.Size(156, 22);
             this.cloneHeroToolStripMenuItem.Text = "Clone Hero";
             this.cloneHeroToolStripMenuItem.Click += new System.EventHandler(this.cloneHeroToolStripMenuItem_Click);
             // 
@@ -3614,7 +3623,7 @@
             this.modeYARG,
             this.modeCH});
             this.modeToolStripMenuItem.Name = "modeToolStripMenuItem";
-            this.modeToolStripMenuItem.Size = new System.Drawing.Size(287, 22);
+            this.modeToolStripMenuItem.Size = new System.Drawing.Size(288, 22);
             this.modeToolStripMenuItem.Text = "Mode";
             // 
             // modeRB3
@@ -3667,14 +3676,14 @@
             // toolStripMenuItem1
             // 
             this.toolStripMenuItem1.Name = "toolStripMenuItem1";
-            this.toolStripMenuItem1.Size = new System.Drawing.Size(284, 6);
+            this.toolStripMenuItem1.Size = new System.Drawing.Size(285, 6);
             // 
             // normalizeFeaturedArtists
             // 
             this.normalizeFeaturedArtists.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.normalizeFeaturedArtists.CheckOnClick = true;
             this.normalizeFeaturedArtists.Name = "normalizeFeaturedArtists";
-            this.normalizeFeaturedArtists.Size = new System.Drawing.Size(287, 22);
+            this.normalizeFeaturedArtists.Size = new System.Drawing.Size(288, 22);
             this.normalizeFeaturedArtists.Text = "Normalize featured artists to \'ft.\'";
             this.normalizeFeaturedArtists.Click += new System.EventHandler(this.normalizeFeaturedArtists_Click);
             // 
@@ -3683,7 +3692,7 @@
             this.moveFeaturedArtistsToSongName.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.moveFeaturedArtistsToSongName.CheckOnClick = true;
             this.moveFeaturedArtistsToSongName.Name = "moveFeaturedArtistsToSongName";
-            this.moveFeaturedArtistsToSongName.Size = new System.Drawing.Size(287, 22);
+            this.moveFeaturedArtistsToSongName.Size = new System.Drawing.Size(288, 22);
             this.moveFeaturedArtistsToSongName.Text = "Move featured artists to song name";
             this.moveFeaturedArtistsToSongName.Click += new System.EventHandler(this.moveFeaturedArtistsToSongName_Click);
             // 
@@ -3692,7 +3701,7 @@
             this.removeFeaturedArtists.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.removeFeaturedArtists.CheckOnClick = true;
             this.removeFeaturedArtists.Name = "removeFeaturedArtists";
-            this.removeFeaturedArtists.Size = new System.Drawing.Size(287, 22);
+            this.removeFeaturedArtists.Size = new System.Drawing.Size(288, 22);
             this.removeFeaturedArtists.Text = "Remove featured artists from names";
             this.removeFeaturedArtists.Click += new System.EventHandler(this.removeFeaturedArtists_Click);
             // 
@@ -3701,7 +3710,7 @@
             this.removeLiveFromSongNames.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.removeLiveFromSongNames.CheckOnClick = true;
             this.removeLiveFromSongNames.Name = "removeLiveFromSongNames";
-            this.removeLiveFromSongNames.Size = new System.Drawing.Size(287, 22);
+            this.removeLiveFromSongNames.Size = new System.Drawing.Size(288, 22);
             this.removeLiveFromSongNames.Text = "Remove \'(Live)\' from names";
             this.removeLiveFromSongNames.Click += new System.EventHandler(this.FiltersChanged);
             // 
@@ -3710,7 +3719,7 @@
             this.removeRB3VersionFromNames.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.removeRB3VersionFromNames.CheckOnClick = true;
             this.removeRB3VersionFromNames.Name = "removeRB3VersionFromNames";
-            this.removeRB3VersionFromNames.Size = new System.Drawing.Size(287, 22);
+            this.removeRB3VersionFromNames.Size = new System.Drawing.Size(288, 22);
             this.removeRB3VersionFromNames.Text = "Remove \'(RB3 version)\' from names";
             this.removeRB3VersionFromNames.Click += new System.EventHandler(this.FiltersChanged);
             // 
@@ -3719,7 +3728,7 @@
             this.remove2xBassPedalFromNames.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.remove2xBassPedalFromNames.CheckOnClick = true;
             this.remove2xBassPedalFromNames.Name = "remove2xBassPedalFromNames";
-            this.remove2xBassPedalFromNames.Size = new System.Drawing.Size(287, 22);
+            this.remove2xBassPedalFromNames.Size = new System.Drawing.Size(288, 22);
             this.remove2xBassPedalFromNames.Text = "Remove \'(2x Bass Pedal)\' from names";
             this.remove2xBassPedalFromNames.Click += new System.EventHandler(this.FiltersChanged);
             // 
@@ -3728,14 +3737,14 @@
             this.removeRhythmVersionFromNames.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.removeRhythmVersionFromNames.CheckOnClick = true;
             this.removeRhythmVersionFromNames.Name = "removeRhythmVersionFromNames";
-            this.removeRhythmVersionFromNames.Size = new System.Drawing.Size(287, 22);
+            this.removeRhythmVersionFromNames.Size = new System.Drawing.Size(288, 22);
             this.removeRhythmVersionFromNames.Text = "Remove \'(Rhythm version)\' from names";
             this.removeRhythmVersionFromNames.Click += new System.EventHandler(this.FiltersChanged);
             // 
             // toolStripMenuItem5
             // 
             this.toolStripMenuItem5.Name = "toolStripMenuItem5";
-            this.toolStripMenuItem5.Size = new System.Drawing.Size(284, 6);
+            this.toolStripMenuItem5.Size = new System.Drawing.Size(285, 6);
             // 
             // showInstrumentTiers
             // 
@@ -3745,7 +3754,7 @@
             this.useTierNumbers,
             this.useTierDots});
             this.showInstrumentTiers.Name = "showInstrumentTiers";
-            this.showInstrumentTiers.Size = new System.Drawing.Size(287, 22);
+            this.showInstrumentTiers.Size = new System.Drawing.Size(288, 22);
             this.showInstrumentTiers.Text = "Instrument difficulty tier options";
             // 
             // useTierNames
@@ -3781,7 +3790,7 @@
             this.alternateColorsForArtists.CheckOnClick = true;
             this.alternateColorsForArtists.CheckState = System.Windows.Forms.CheckState.Checked;
             this.alternateColorsForArtists.Name = "alternateColorsForArtists";
-            this.alternateColorsForArtists.Size = new System.Drawing.Size(287, 22);
+            this.alternateColorsForArtists.Size = new System.Drawing.Size(288, 22);
             this.alternateColorsForArtists.Text = "Group by color when sorting by Artist";
             this.alternateColorsForArtists.Visible = false;
             this.alternateColorsForArtists.Click += new System.EventHandler(this.alternateColorsForArtists_Click);
@@ -3793,7 +3802,7 @@
             this.alternateColorsForAlbums.CheckOnClick = true;
             this.alternateColorsForAlbums.CheckState = System.Windows.Forms.CheckState.Checked;
             this.alternateColorsForAlbums.Name = "alternateColorsForAlbums";
-            this.alternateColorsForAlbums.Size = new System.Drawing.Size(287, 22);
+            this.alternateColorsForAlbums.Size = new System.Drawing.Size(288, 22);
             this.alternateColorsForAlbums.Text = "Group by color when sorting by Album";
             this.alternateColorsForAlbums.Visible = false;
             this.alternateColorsForAlbums.Click += new System.EventHandler(this.alternateColorsForArtists_Click);
@@ -3801,7 +3810,7 @@
             // toolStripMenuItem6
             // 
             this.toolStripMenuItem6.Name = "toolStripMenuItem6";
-            this.toolStripMenuItem6.Size = new System.Drawing.Size(284, 6);
+            this.toolStripMenuItem6.Size = new System.Drawing.Size(285, 6);
             // 
             // autoloadLastSetlistAtRunTime
             // 
@@ -3810,7 +3819,7 @@
             this.autoloadLastSetlistAtRunTime.CheckOnClick = true;
             this.autoloadLastSetlistAtRunTime.CheckState = System.Windows.Forms.CheckState.Checked;
             this.autoloadLastSetlistAtRunTime.Name = "autoloadLastSetlistAtRunTime";
-            this.autoloadLastSetlistAtRunTime.Size = new System.Drawing.Size(287, 22);
+            this.autoloadLastSetlistAtRunTime.Size = new System.Drawing.Size(288, 22);
             this.autoloadLastSetlistAtRunTime.Text = "Auto-load last Setlist at run time";
             // 
             // confirmBeforeDeleting
@@ -3820,7 +3829,7 @@
             this.confirmBeforeDeleting.CheckOnClick = true;
             this.confirmBeforeDeleting.CheckState = System.Windows.Forms.CheckState.Checked;
             this.confirmBeforeDeleting.Name = "confirmBeforeDeleting";
-            this.confirmBeforeDeleting.Size = new System.Drawing.Size(287, 22);
+            this.confirmBeforeDeleting.Size = new System.Drawing.Size(288, 22);
             this.confirmBeforeDeleting.Text = "Confirm before deleting songs";
             // 
             // silentMode
@@ -3830,7 +3839,7 @@
             this.silentMode.CheckOnClick = true;
             this.silentMode.CheckState = System.Windows.Forms.CheckState.Checked;
             this.silentMode.Name = "silentMode";
-            this.silentMode.Size = new System.Drawing.Size(287, 22);
+            this.silentMode.Size = new System.Drawing.Size(288, 22);
             this.silentMode.Text = "Silent mode when adding CON/DTA files";
             // 
             // toolsToolStripMenuItem
@@ -3852,7 +3861,7 @@
             this.correctMetadataForBlitz,
             this.findAndLabelBlitzSongs});
             this.toolsToolStripMenuItem.Name = "toolsToolStripMenuItem";
-            this.toolsToolStripMenuItem.Size = new System.Drawing.Size(46, 20);
+            this.toolsToolStripMenuItem.Size = new System.Drawing.Size(47, 20);
             this.toolsToolStripMenuItem.Text = "Tools";
             // 
             // resetAllFilters
@@ -4004,7 +4013,7 @@
             // 
             this.addGameSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addGameSongs.Name = "addGameSongs";
-            this.addGameSongs.Size = new System.Drawing.Size(268, 22);
+            this.addGameSongs.Size = new System.Drawing.Size(267, 22);
             this.addGameSongs.Text = "Add RB4 on-disc songs";
             this.addGameSongs.Click += new System.EventHandler(this.addGameSongsToolStripMenuItem_Click);
             // 
@@ -4012,7 +4021,7 @@
             // 
             this.addPreorderSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addPreorderSongs.Name = "addPreorderSongs";
-            this.addPreorderSongs.Size = new System.Drawing.Size(268, 22);
+            this.addPreorderSongs.Size = new System.Drawing.Size(267, 22);
             this.addPreorderSongs.Text = "Add pre-order bonus songs";
             this.addPreorderSongs.Click += new System.EventHandler(this.addPreorderSongs_Click);
             // 
@@ -4020,7 +4029,7 @@
             // 
             this.addAmazonSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addAmazonSongs.Name = "addAmazonSongs";
-            this.addAmazonSongs.Size = new System.Drawing.Size(268, 22);
+            this.addAmazonSongs.Size = new System.Drawing.Size(267, 22);
             this.addAmazonSongs.Text = "Add Amazon exclusive songs";
             this.addAmazonSongs.Click += new System.EventHandler(this.addAmazonExclusiveSongsToolStripMenuItem_Click);
             // 
@@ -4028,7 +4037,7 @@
             // 
             this.addPlayStationPlusSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addPlayStationPlusSongs.Name = "addPlayStationPlusSongs";
-            this.addPlayStationPlusSongs.Size = new System.Drawing.Size(268, 22);
+            this.addPlayStationPlusSongs.Size = new System.Drawing.Size(267, 22);
             this.addPlayStationPlusSongs.Text = "Add PlayStation Plus exclusive songs";
             this.addPlayStationPlusSongs.Click += new System.EventHandler(this.addPlayStationPlusExclusiveSongsToolStripMenuItem_Click);
             // 
@@ -4036,20 +4045,20 @@
             // 
             this.addXboxOneSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addXboxOneSongs.Name = "addXboxOneSongs";
-            this.addXboxOneSongs.Size = new System.Drawing.Size(268, 22);
+            this.addXboxOneSongs.Size = new System.Drawing.Size(267, 22);
             this.addXboxOneSongs.Text = "Add Xbox One exclusive songs";
             this.addXboxOneSongs.Click += new System.EventHandler(this.addXboxOneExclusiveSongsToolStripMenuItem_Click);
             // 
             // toolStripMenuItem13
             // 
             this.toolStripMenuItem13.Name = "toolStripMenuItem13";
-            this.toolStripMenuItem13.Size = new System.Drawing.Size(265, 6);
+            this.toolStripMenuItem13.Size = new System.Drawing.Size(264, 6);
             // 
             // addRB1ExportSongs
             // 
             this.addRB1ExportSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addRB1ExportSongs.Name = "addRB1ExportSongs";
-            this.addRB1ExportSongs.Size = new System.Drawing.Size(268, 22);
+            this.addRB1ExportSongs.Size = new System.Drawing.Size(267, 22);
             this.addRB1ExportSongs.Text = "Add RB1 export songs";
             this.addRB1ExportSongs.Click += new System.EventHandler(this.addRB1ExportSongs_Click);
             // 
@@ -4057,7 +4066,7 @@
             // 
             this.addRB2ExportSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addRB2ExportSongs.Name = "addRB2ExportSongs";
-            this.addRB2ExportSongs.Size = new System.Drawing.Size(268, 22);
+            this.addRB2ExportSongs.Size = new System.Drawing.Size(267, 22);
             this.addRB2ExportSongs.Text = "Add RB2 export songs";
             this.addRB2ExportSongs.Click += new System.EventHandler(this.addRB2ExportSongs_Click);
             // 
@@ -4065,7 +4074,7 @@
             // 
             this.addRB3ExportSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addRB3ExportSongs.Name = "addRB3ExportSongs";
-            this.addRB3ExportSongs.Size = new System.Drawing.Size(268, 22);
+            this.addRB3ExportSongs.Size = new System.Drawing.Size(267, 22);
             this.addRB3ExportSongs.Text = "Add RB3 export songs";
             this.addRB3ExportSongs.Click += new System.EventHandler(this.addRB3ExportSongs_Click);
             // 
@@ -4073,7 +4082,7 @@
             // 
             this.addLegoExportSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addLegoExportSongs.Name = "addLegoExportSongs";
-            this.addLegoExportSongs.Size = new System.Drawing.Size(268, 22);
+            this.addLegoExportSongs.Size = new System.Drawing.Size(267, 22);
             this.addLegoExportSongs.Text = "Add Lego export songs";
             this.addLegoExportSongs.Click += new System.EventHandler(this.addLegoExportSongs_Click);
             // 
@@ -4081,7 +4090,7 @@
             // 
             this.addGreenDayExportSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addGreenDayExportSongs.Name = "addGreenDayExportSongs";
-            this.addGreenDayExportSongs.Size = new System.Drawing.Size(268, 22);
+            this.addGreenDayExportSongs.Size = new System.Drawing.Size(267, 22);
             this.addGreenDayExportSongs.Text = "Add Green Day export songs";
             this.addGreenDayExportSongs.Click += new System.EventHandler(this.addGreenDayExportSongs_Click);
             // 
@@ -4089,7 +4098,7 @@
             // 
             this.addTBRBOndiscSongsToolStripMenuItem.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addTBRBOndiscSongsToolStripMenuItem.Name = "addTBRBOndiscSongsToolStripMenuItem";
-            this.addTBRBOndiscSongsToolStripMenuItem.Size = new System.Drawing.Size(268, 22);
+            this.addTBRBOndiscSongsToolStripMenuItem.Size = new System.Drawing.Size(267, 22);
             this.addTBRBOndiscSongsToolStripMenuItem.Text = "Add TB:RB on-disc songs";
             this.addTBRBOndiscSongsToolStripMenuItem.Click += new System.EventHandler(this.addTBRBOndiscSongsToolStripMenuItem_Click);
             // 
@@ -4097,7 +4106,7 @@
             // 
             this.addTBRBDLCSongsToolStripMenuItem.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addTBRBDLCSongsToolStripMenuItem.Name = "addTBRBDLCSongsToolStripMenuItem";
-            this.addTBRBDLCSongsToolStripMenuItem.Size = new System.Drawing.Size(268, 22);
+            this.addTBRBDLCSongsToolStripMenuItem.Size = new System.Drawing.Size(267, 22);
             this.addTBRBDLCSongsToolStripMenuItem.Text = "Add TB:RB DLC songs";
             this.addTBRBDLCSongsToolStripMenuItem.Click += new System.EventHandler(this.addTBRBDLCSongsToolStripMenuItem_Click);
             // 
@@ -4105,7 +4114,7 @@
             // 
             this.addACDCSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addACDCSongs.Name = "addACDCSongs";
-            this.addACDCSongs.Size = new System.Drawing.Size(268, 22);
+            this.addACDCSongs.Size = new System.Drawing.Size(267, 22);
             this.addACDCSongs.Text = "Add AC/DC track pack songs";
             this.addACDCSongs.Click += new System.EventHandler(this.addACDCSongs_Click);
             // 
@@ -4113,7 +4122,7 @@
             // 
             this.addBlitzSongs.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.addBlitzSongs.Name = "addBlitzSongs";
-            this.addBlitzSongs.Size = new System.Drawing.Size(268, 22);
+            this.addBlitzSongs.Size = new System.Drawing.Size(267, 22);
             this.addBlitzSongs.Text = "Add Blitz track pack songs";
             this.addBlitzSongs.Click += new System.EventHandler(this.addBlitzSongs_Click);
             // 
@@ -4320,15 +4329,6 @@
             this.picGame.SizeMode = System.Windows.Forms.PictureBoxSizeMode.StretchImage;
             this.picGame.TabIndex = 65;
             this.picGame.TabStop = false;
-            // 
-            // markAsSpecial
-            // 
-            this.markAsSpecial.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.markAsSpecial.CheckOnClick = true;
-            this.markAsSpecial.Name = "markAsSpecial";
-            this.markAsSpecial.Size = new System.Drawing.Size(202, 22);
-            this.markAsSpecial.Text = "Mark as Special";
-            this.markAsSpecial.Click += new System.EventHandler(this.markAsSpecial_Click);
             // 
             // SetlistManager
             // 

@@ -1,4 +1,9 @@
-﻿using System;
+﻿using NAudio.Midi;
+using Nautilus.Sng;
+using Nautilus.x360;
+using NautilusFREE;
+using SCEllSharp.PKG;
+using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Diagnostics;
@@ -10,19 +15,22 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
-using Nautilus.x360;
-using NAudio.Midi;
+using static Nautilus.YARGSongFileStream;
 using Encoder = System.Drawing.Imaging.Encoder;
 using Path = System.IO.Path;
-using NautilusFREE;
-using static Nautilus.YARGSongFileStream;
-using Nautilus.Sng;
-using System.Threading.Tasks;
-using SCEllSharp.PKG;
 
 namespace Nautilus
-{   
+{
+    public enum PkgType
+    {
+        Unknown,
+        PS3,
+        PS4
+    }
+
     public class NemoTools
     {
         #region Wii Stuff
@@ -448,35 +456,7 @@ namespace Nautilus
         // // // // // // // // // // // // // // // 
         //WII STUFF WII STUFF WII STUFF WII STUFF // 
         // // // // // // // // // // // // // // // 
-        #endregion                     
-        
-        public bool ConvertBandFuse(string argument, string input, string output)
-        {
-            var path = Application.StartupPath + "\\bin\\";
-            if (!File.Exists(path + "songfuse.exe"))
-            {
-                MessageBox.Show("songfuse.exe is missing from the bin directory and I can't continue without it", "Nemo Tools", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            DeleteFile(output);
-            var arg = argument + " \"" + input + "\" \"" + output + "\"";
-            var app = new ProcessStartInfo
-            {
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                FileName = path + "songfuse.exe",
-                Arguments = arg,
-                WorkingDirectory = path
-            };
-            var process = Process.Start(app);
-            do
-            {
-                //
-            } while (!process.HasExited);
-            process.Dispose();
-            return File.Exists(output);
-        }
+        #endregion                                   
 
         public bool MakeMogg(string ogg, string mogg)
         {
@@ -519,18 +499,22 @@ namespace Nautilus
             var app = new ProcessStartInfo
             {
                 CreateNoWindow = true,
-                RedirectStandardOutput = true,
+                RedirectStandardOutput = false,
                 UseShellExecute = false,
                 FileName = path + "7z.exe",
                 Arguments = arg,
                 WorkingDirectory = path
             };
-            var process = Process.Start(app);
-            do
+            using (var process = Process.Start(app))
             {
-                //
-            } while (!process.HasExited);
-            process.Dispose();
+                if (process == null)
+                    return false;
+
+                process.WaitForExit();
+
+                if (process.ExitCode != 0)
+                    return false;
+            }
 
             var extracted = XML.Replace(".xml", "");
             if (!File.Exists(extracted)) return false;
@@ -551,18 +535,22 @@ namespace Nautilus
             var app = new ProcessStartInfo
             {
                 CreateNoWindow = true,
-                RedirectStandardOutput = true,
+                RedirectStandardOutput = false,
                 UseShellExecute = false,
                 FileName = path + "onyx.exe",
                 Arguments = arg,
                 WorkingDirectory = path
             };
-            var process = Process.Start(app);
-            do
+            using (var process = Process.Start(app))
             {
-                //
-            } while (!process.HasExited);
-            process.Dispose();
+                if (process == null)
+                    return null;
+
+                process.WaitForExit();
+
+                if (process.ExitCode != 0)
+                    return null;
+            }
 
             var songs_folder = outputFolder + "\\Audio\\songs\\";
             var XML = Directory.GetFiles(songs_folder, "*.xml", SearchOption.AllDirectories);
@@ -574,76 +562,7 @@ namespace Nautilus
             {
                 return null;
             }
-        }
-
-        public bool XMASH(string xma)
-        {
-            var path = Application.StartupPath + "\\bin\\";
-            if (!File.Exists(path + "xmash.exe"))
-            {
-                MessageBox.Show("xmash.exe is missing from the bin directory and I can't continue without it", "Nemo Tools", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            var newPath = Path.GetDirectoryName(xma) + "\\xmash.exe";
-            if (!File.Exists(newPath))
-            {
-                File.Copy(path + "xmash.exe", newPath, true);
-            }
-
-            var arg = " \"" + Path.GetFileName(xma) + "\"";
-            var app = new ProcessStartInfo
-            {
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                FileName = newPath,
-                Arguments = arg,
-                WorkingDirectory = Path.GetDirectoryName(newPath)
-            };
-            var process = Process.Start(app);
-            do
-            {
-                //
-            } while (!process.HasExited);
-            process.Dispose();
-
-            var xmas = Directory.GetFiles(Path.GetDirectoryName(xma), "*.xma");
-            return xmas.Count() > 1;
-        }
-
-        public bool toWAV(string xma)
-        {
-            var path = Application.StartupPath + "\\bin\\";
-            if (!File.Exists(path + "towav.exe"))
-            {
-                MessageBox.Show("towav.exe is missing from the bin directory and I can't continue without it", "Nemo Tools", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            var newPath = Path.GetDirectoryName(xma) + "\\towav.exe";
-            if (!File.Exists(newPath))
-            {
-                File.Copy(path + "towav.exe", newPath, true);
-            }
-
-            var arg = " \"" + Path.GetFileName(xma) + "\"";
-            var app = new ProcessStartInfo
-            {
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                UseShellExecute = false,
-                FileName = newPath,
-                Arguments = arg,
-                WorkingDirectory = Path.GetDirectoryName(newPath)
-            };
-            var process = Process.Start(app);
-            do
-            {
-                //
-            } while (!process.HasExited);
-            process.Dispose();
-            var wav = xma.Substring(0, xma.Length - 3) + "wav";
-            return File.Exists(wav);
-        }
+        }        
 
         #region Declarations
 
@@ -2521,7 +2440,7 @@ namespace Nautilus
             //thanks raynebc we can fix them first and load the fixed MIDIs
             var midishrink = Application.StartupPath + "\\bin\\midishrink.exe";
             if (!File.Exists(midishrink)) return null;
-            var midi_out = Application.StartupPath + "\\bin\\temp.mid";
+            var midi_out = Path.Combine(Path.GetTempPath(), "nautilus_" + Guid.NewGuid().ToString("N") + ".mid");
             DeleteFile(midi_out);
             MidiFile MIDI;
             try
@@ -3285,44 +3204,7 @@ namespace Nautilus
                 return false;
             }
         }
-        #endregion        
-
-        public bool ExtractPsArc(string inFile, string outFolder, string rsFolder)
-        {
-            var path = Application.StartupPath + "\\bin\\rs2014\\";
-            if (!File.Exists(path + "packer.exe"))
-            {
-                MessageBox.Show("packer.exe is missing from the bin\\rs2014 directory and I can't continue without it", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            try
-            {
-                var arg = " -u -v=RS2014 -f=PC -d=false -i=\"" + inFile + "\" -o=\"" + outFolder + "\"";
-                var app = new ProcessStartInfo
-                {
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = false,
-                    RedirectStandardError = false,
-                    RedirectStandardInput = false,
-                    UseShellExecute = false,
-                    FileName = path + "packer.exe",
-                    Arguments = arg,
-                    WorkingDirectory = path
-                };
-                var process = Process.Start(app);
-                do
-                {
-                    //
-                } while (!process.HasExited);
-                process.Dispose();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Error extracting package:\n\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
-            }
-            return Directory.Exists(rsFolder);
-        }
+        #endregion
 
         private (byte[] header, int[] values) CreateYARGHeader()
         {
@@ -3425,63 +3307,179 @@ namespace Nautilus
             return File.Exists(outFile);
         }
 
-        public async Task<bool> DecryptExtractYARGSONG(string inFile, string outFolder)
+        public bool ConvertGHWTDEMidi(
+    string pakFile,
+    string midiFile,
+    CancellationToken token = default(CancellationToken))
         {
-                await ExtractSNG(inFile, outFolder);
-                return Directory.Exists(outFolder) && Directory.GetFiles(outFolder, "*.*", SearchOption.TopDirectoryOnly).Any();            
+            var exe = Path.Combine(
+                Application.StartupPath, "bin", "GHWTDE2MIDI.exe");
+
+            if (!File.Exists(exe) || !File.Exists(pakFile))
+                return false;
+
+            try
+            {
+                token.ThrowIfCancellationRequested();
+
+                pakFile = Path.GetFullPath(pakFile);
+                midiFile = Path.GetFullPath(midiFile);
+
+                if (File.Exists(midiFile))
+                    File.Delete(midiFile);
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = exe,
+                    Arguments = $"\"{pakFile}\" \"{midiFile}\"",
+                    WorkingDirectory = Path.GetDirectoryName(midiFile),
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+
+                using (var process = Process.Start(psi))
+                {
+                    if (process == null)
+                        return false;
+
+                    while (!process.WaitForExit(100))
+                    {
+                        if (token.IsCancellationRequested)
+                        {
+                            try
+                            {
+                                process.Kill();
+                            }
+                            catch (InvalidOperationException)
+                            { }
+
+                            process.WaitForExit();
+
+                            token.ThrowIfCancellationRequested();
+                        }
+                    }
+
+                    token.ThrowIfCancellationRequested();
+
+                    if (process.ExitCode != 0)
+                        return false;
+                }
+
+                return File.Exists(midiFile) &&
+                       new FileInfo(midiFile).Length > 14;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex);
+                return false;
+            }
+        }
+
+        public async Task<bool> DecryptExtractYARGSONG(
+        string inFile, string outFolder)
+        {
+            return await ExtractSNG(inFile, outFolder)
+                .ConfigureAwait(true);
         }
 
         public async Task PackSNG(string inFolder, string outFolder)
         {
             try
             {
-                await SngEncode.EncodeSng(inFolder, outFolder);
+                await SngEncode.EncodeSng(inFolder, outFolder).ConfigureAwait(true);
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Error encoding input folder to SNG file:\n" + ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-        }       
+        }
 
-        public async Task ExtractSNG(string filePath, string outFolder)
+        public async Task<bool> ExtractSNG(
+    string filePath, string outFolder)
         {
+            string tempSng = null;
+
             try
             {
-                if (Path.GetExtension(filePath) == ".yargsong")
+                Directory.CreateDirectory(outFolder);
+
+                if (Path.GetExtension(filePath).Equals(
+                    ".yargsong", StringComparison.OrdinalIgnoreCase))
                 {
-                    byte[] SNGPKG = { (byte)'S', (byte)'N', (byte)'G', (byte)'P', (byte)'K', (byte)'G' };
+                    tempSng = Path.GetTempFileName();
 
-                    using (FileStream fileStream = File.OpenRead(filePath))
+                    using (var source = File.OpenRead(filePath))
+                    using (var decoded = TryLoad(source))
                     {
-                        // Load YARG file into memory
-                        YARGSongFileStream yargFileStream = TryLoad(fileStream);
-                        byte[] sngBytes = new byte[yargFileStream.Length];
-                        yargFileStream.Read(sngBytes, 0, sngBytes.Length);
-                        yargFileStream.Close();
-
-                        // ✅ Overwrite the first bytes of sngBytes with SNGPKG (exactly like your temp file method)
-                        Buffer.BlockCopy(SNGPKG, 0, sngBytes, 0, SNGPKG.Length);
-
-                        // Process directly in memory                        
-                        using (var ms = new MemoryStream(sngBytes))
+                        if (decoded == null)
                         {
-                            await SngDecode.DecodeSng(ms, outFolder);
+                            throw new InvalidDataException(
+                                "Invalid YARGSONG package.");
+                        }
+
+                        using (var output = File.Create(tempSng))
+                        {
+                            var buffer = new byte[65536];
+
+                            int count;
+
+                            while ((count = decoded.Read(
+                                buffer, 0, buffer.Length)) > 0)
+                            {
+                                output.Write(buffer, 0, count);
+                            }
+
+                            if (output.Length != decoded.Length ||
+                                output.Length < 6)
+                            {
+                                throw new InvalidDataException(
+                                    "Incomplete YARGSONG data.");
+                            }
+
+                            var signature =
+                                Encoding.ASCII.GetBytes("SNGPKG");
+
+                            output.Position = 0;
+
+                            output.Write(
+                                signature, 0, signature.Length);
                         }
                     }
+
+                    filePath = tempSng;
                 }
-                else
+
+                using (var stream = File.OpenRead(filePath))
                 {
-                    using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 8192, FileOptions.Asynchronous))
-                    {
-                        await SngDecode.DecodeSng(fs, outFolder); // ✅ Pass FileStream instead of byte[]
-                    } 
-                }                
+                    await SngDecode.DecodeSng(stream, outFolder)
+                        .ConfigureAwait(true);
+                }
+
+                return true;
             }
             catch (Exception ex)
             {
-                var error = $"Error decoding that file\nError:\n{ex.Message}\nStack Trace:\n{ex.StackTrace}";
-                Clipboard.SetText(error);
-                MessageBox.Show(error, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Debug.WriteLine("SNG extraction: " + ex);
+
+                MessageBox.Show(
+                    "Error decoding that file:\n\n" + ex.Message,
+                    "Error",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+
+                return false;
+            }
+            finally
+            {
+                if (!string.IsNullOrEmpty(tempSng))
+                {
+                    DeleteFile(tempSng);
+                }
             }
         }
 
@@ -3660,20 +3658,48 @@ namespace Nautilus
             return File.Exists(midi);
         }
 
+        public PkgType GetPkgType(string path)
+        {
+            try
+            {
+                using (var fs = File.OpenRead(path))
+                using (var reader = new BinaryReader(fs))
+                {
+                    if (fs.Length < 4)
+                        return PkgType.Unknown;
+
+                    switch (reader.ReadUInt32())
+                    {
+                        case 0x474B507F:
+                            return PkgType.PS3;
+
+                        case 0x544E437F:
+                            return PkgType.PS4;
+
+                        default:
+                            return PkgType.Unknown;
+                    }
+                }
+            }
+            catch
+            {
+                return PkgType.Unknown;
+            }
+        }
+
         #region GHWT:DE Stuff - Most of the code by AddyMills
         private static byte[] FSB4 = new byte[] { 0x46, 0x53, 0x42, 0x34 };
 
         public bool fsbIsEncrypted(string fsb)
         {
-            if (!File.Exists(fsb)) return false;
-            using (var ms = new MemoryStream(File.ReadAllBytes(fsb)))
+            if (!File.Exists(fsb))
+                return false;
+
+            using (var stream = File.OpenRead(fsb))
+            using (var reader = new BinaryReader(stream))
             {
-                using (var br = new BinaryReader(ms))
-                {
-                    var fsb4 = br.ReadBytes(4);
-                    return !fsb4.SequenceEqual(FSB4);
-                }
-            }            
+                return !reader.ReadBytes(4).SequenceEqual(FSB4);
+            }
         }
 
         /// <summary>

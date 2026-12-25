@@ -747,23 +747,28 @@ namespace Nautilus
 
         private async void decodeSNG_Click(object sender, EventArgs e)
         {
-            var convert = "";//opusToOgg.Checked ? "\n\nConvert .opus to .ogg enabled" : "";
-            MessageBox.Show("This will batch extract Clone Hero \".sng\" files into song folders compatible with most PC rhythm games\n\nWILL NOT WORK WITH THE OFFICIAL CLONE HERO SETLIST SNG FILES, ONLY SNG FILES FROM ENCHOR.US OR THOSE MADE WITH CLONE HERO CONVERTER!" + convert, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            var ofd = new FolderPicker
+            try
             {
-                InputPath = Environment.CurrentDirectory,
-                Title = "Select the folder where your Clone Hero \".sng\" files are",
-            };
-            if (ofd.ShowDialog(IntPtr.Zero) != true || string.IsNullOrEmpty(ofd.ResultPath)) return;
-            var folder = ofd.ResultPath;
+                var convert = "";//opusToOgg.Checked ? "\n\nConvert .opus to .ogg enabled" : "";
+                MessageBox.Show("This will batch extract Clone Hero \".sng\" files into song folders compatible with most PC rhythm games\n\nWILL NOT WORK WITH THE OFFICIAL CLONE HERO SETLIST SNG FILES, ONLY SNG FILES FROM ENCHOR.US OR THOSE MADE WITH CLONE HERO CONVERTER!" + convert, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                var ofd = new FolderPicker
+                {
+                    InputPath = Environment.CurrentDirectory,
+                    Title = "Select the folder where your Clone Hero \".sng\" files are",
+                };
+                if (ofd.ShowDialog(IntPtr.Zero) != true || string.IsNullOrEmpty(ofd.ResultPath)) return;
+                var folder = ofd.ResultPath;
 
-            var sngFiles = new List<string>();
-            var inFiles = Directory.GetFiles(folder);
-            foreach (var file in inFiles.Where(sng => Path.GetExtension(sng) == ".sng"))
-            {
-                sngFiles.Add(file);
+                var sngFiles = new List<string>();
+                var inFiles = Directory.GetFiles(folder);
+                foreach (var file in inFiles.Where(sng => Path.GetExtension(sng) == ".sng"))
+                {
+                    sngFiles.Add(file);
+                }
+                await ExtractSNGFiles(sngFiles).ConfigureAwait(true);
             }
-            await ExtractSNGFiles(sngFiles);
+            catch { }
+            
         }
 
         private async Task ExtractSNGFiles(List<string> sngFiles)
@@ -781,7 +786,7 @@ namespace Nautilus
                 //Tools.DeleteFolder(outFolder, true);
                 Log("Extracting SNG file '" + Path.GetFileName(sng) + "'");
                 counter++;
-                await Tools.ExtractSNG(sng, outFolder);
+                await Tools.ExtractSNG(sng, outFolder).ConfigureAwait(true);
                 if (!Directory.Exists(outFolder) || !Directory.GetFiles(outFolder, "*.*", SearchOption.TopDirectoryOnly).Any())
                 {
                     Log("Failed");
@@ -822,23 +827,27 @@ namespace Nautilus
         }
 
         private async void decodeYARG_Click(object sender, EventArgs e)
-        {            
-            MessageBox.Show("This will batch extract YARG \".yargsong\" game files into folders usable by Clone Hero and similar games", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            var ofd = new FolderPicker
+        {
+            try
             {
-                InputPath = Environment.CurrentDirectory,
-                Title = "Select the folder where your \".yargsong\" files are",
-            };
-            if (ofd.ShowDialog(IntPtr.Zero) != true || string.IsNullOrEmpty(ofd.ResultPath)) return;
-            var folder = ofd.ResultPath;
+                MessageBox.Show("This will batch extract YARG \".yargsong\" game files into folders usable by Clone Hero and similar games", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                var ofd = new FolderPicker
+                {
+                    InputPath = Environment.CurrentDirectory,
+                    Title = "Select the folder where your \".yargsong\" files are",
+                };
+                if (ofd.ShowDialog(IntPtr.Zero) != true || string.IsNullOrEmpty(ofd.ResultPath)) return;
+                var folder = ofd.ResultPath;
 
-            var yargFiles = new List<string>();
-            var inFiles = Directory.GetFiles(folder);
-            foreach (var file in inFiles.Where(yarg => Path.GetExtension(yarg) == ".yargsong"))
-            {
-                yargFiles.Add(file);
+                var yargFiles = new List<string>();
+                var inFiles = Directory.GetFiles(folder);
+                foreach (var file in inFiles.Where(yarg => Path.GetExtension(yarg) == ".yargsong"))
+                {
+                    yargFiles.Add(file);
+                }
+                await DecryptExtractYARG(yargFiles).ConfigureAwait(true);
             }
-            await DecryptExtractYARG(yargFiles);
+            catch { }
         }
 
         private async Task DecryptExtractYARG(List<string> yargFiles)
@@ -854,7 +863,7 @@ namespace Nautilus
                 counter++;
                 Log("Extracting file " + counter + " of " + yargFiles.Count());
                 var outFolder = Path.GetDirectoryName(file) + "\\" + Path.GetFileNameWithoutExtension(file).Trim();
-                bool decrypted = await Tools.DecryptExtractYARGSONG(file, outFolder);
+                bool decrypted = await Tools.DecryptExtractYARGSONG(file, outFolder).ConfigureAwait(true);
                 if (!decrypted)
                 {
                     Log("Failed");
@@ -899,7 +908,7 @@ namespace Nautilus
                 }
                 foreach (var folder in sngFolders)
                 {
-                    await Tools.PackSNG(folder, outFolder);
+                    await Tools.PackSNG(folder, outFolder).ConfigureAwait(true);
                 }
                 var sng = Directory.GetFiles(outFolder, "*.sng", SearchOption.TopDirectoryOnly);
                 var success = sng.Count();

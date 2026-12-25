@@ -131,13 +131,13 @@
             this.exportLogFileToolStripMenuItem});
             this.contextMenuStrip1.Name = "contextMenuStrip1";
             this.contextMenuStrip1.ShowImageMargin = false;
-            this.contextMenuStrip1.Size = new System.Drawing.Size(123, 26);
+            this.contextMenuStrip1.Size = new System.Drawing.Size(122, 26);
             // 
             // exportLogFileToolStripMenuItem
             // 
             this.exportLogFileToolStripMenuItem.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.exportLogFileToolStripMenuItem.Name = "exportLogFileToolStripMenuItem";
-            this.exportLogFileToolStripMenuItem.Size = new System.Drawing.Size(122, 22);
+            this.exportLogFileToolStripMenuItem.Size = new System.Drawing.Size(121, 22);
             this.exportLogFileToolStripMenuItem.Text = "Export log file";
             this.exportLogFileToolStripMenuItem.Click += new System.EventHandler(this.exportLogFileToolStripMenuItem_Click);
             // 
@@ -265,7 +265,7 @@
             this.songTool,
             this.songByArtistTool});
             this.displayTitle.Name = "displayTitle";
-            this.displayTitle.Size = new System.Drawing.Size(178, 22);
+            this.displayTitle.Size = new System.Drawing.Size(179, 22);
             this.displayTitle.Text = "Display Title";
             // 
             // artistSongTool
@@ -301,7 +301,7 @@
             this.albumArtTool,
             this.rB3IconTool});
             this.packageThumbnail.Name = "packageThumbnail";
-            this.packageThumbnail.Size = new System.Drawing.Size(178, 22);
+            this.packageThumbnail.Size = new System.Drawing.Size(179, 22);
             this.packageThumbnail.Text = "Package Thumbnail";
             // 
             // albumArtTool

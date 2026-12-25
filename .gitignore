@@ -726,3 +726,5 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+/Nautilus/Resources/itunes.png
+/Nautilus/Resources/musicbrainz.png

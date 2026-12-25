@@ -286,7 +286,6 @@ namespace Nautilus
             Tools.DeleteFolder(Application.StartupPath + "\\videoprep_input\\", true);
             Tools.DeleteFolder(Application.StartupPath + "\\videoprep_temp\\", true);
             Tools.DeleteFolder(Application.StartupPath + "\\wiiprep_input\\");
-            Tools.DeleteFolder(Application.StartupPath + "\\visualizer\\", true);
             Tools.DeleteFolder(Application.StartupPath + "\\packex\\", true);
             //Tools.DeleteFolder(Application.StartupPath + "\\input\\", true);
             Tools.DeleteFolder(Application.StartupPath + "\\extracted\\", true);
@@ -451,8 +450,6 @@ namespace Nautilus
 
         private void RunVisualizer(string con_file)
         {
-            //clear temp folder if it exists
-            Tools.DeleteFolder(Application.StartupPath + "\\visualizer\\", true);
             var xVisualizer = new Visualizer(btnVisualizer.BackColor, btnVisualizer.ForeColor, con_file);
             activeForm = xVisualizer;
             activeForms.Add(activeForm);
@@ -849,13 +846,12 @@ namespace Nautilus
         private void btnPS3_Click(object sender, EventArgs e)
         {
             if (MovedButton) return;
-            if (!File.Exists(Application.StartupPath + "\\bin\\nemoedat.exe"))
-            {
-                MessageBox.Show("Required file 'nemoedat.exe' is missing!\nDownload it and place it in the \\bin\\ directory, then try to run " +
-                                "this tool again", "Fatal Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-            var newPS3Prep = new PS3Converter(this,  btnPS3Converter.BackColor, btnPS3Converter.ForeColor);
+
+            var newPS3Prep = new PS3Converter(
+                this,
+                btnPS3Converter.BackColor,
+                btnPS3Converter.ForeColor);
+
             activeForm = newPS3Prep;
             activeForms.Add(activeForm);
             newPS3Prep.Show();

@@ -12,7 +12,7 @@ namespace Nautilus.Sng
         {
             using (FileStream f = File.OpenRead(path))
             {
-                await arr.ReadFromAsync(f); // ✅ Stream directly into NativeByteArray
+                await arr.ReadFromAsync(f).ConfigureAwait(true); // ✅ Stream directly into NativeByteArray
             }
         }
 

@@ -57,16 +57,16 @@
             this.mIDIToEDATEncryptionToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.type1 = new System.Windows.Forms.ToolStripMenuItem();
             this.type2 = new System.Windows.Forms.ToolStripMenuItem();
-            this.wait2Seconds = new System.Windows.Forms.ToolStripMenuItem();
-            this.wait5Seconds = new System.Windows.Forms.ToolStripMenuItem();
-            this.wait10Seconds = new System.Windows.Forms.ToolStripMenuItem();
             this.type3 = new System.Windows.Forms.ToolStripMenuItem();
             this.encryptReplacementMIDI = new System.Windows.Forms.ToolStripMenuItem();
             this.encryptReplacementMogg = new System.Windows.Forms.ToolStripMenuItem();
             this.regionOptionsToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.helpToolStripMenuItem1 = new System.Windows.Forms.ToolStripMenuItem();
+            this.wait2Seconds = new System.Windows.Forms.ToolStripMenuItem();
+            this.wait5Seconds = new System.Windows.Forms.ToolStripMenuItem();
+            this.wait10Seconds = new System.Windows.Forms.ToolStripMenuItem();
             this.regionNTSC = new System.Windows.Forms.ToolStripMenuItem();
             this.regionPAL = new System.Windows.Forms.ToolStripMenuItem();
-            this.helpToolStripMenuItem1 = new System.Windows.Forms.ToolStripMenuItem();
             this.helpToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.btnReset = new System.Windows.Forms.Button();
             this.txtFolder = new System.Windows.Forms.TextBox();
@@ -135,7 +135,6 @@
             this.chkMerge.Text = "Merge new songs with existing";
             this.toolTip1.SetToolTip(this.chkMerge, "Merge converted songs with your existing customs in the Merged Songs folder");
             this.chkMerge.UseVisualStyleBackColor = true;
-            this.chkMerge.CheckedChanged += new System.EventHandler(this.chkMerge_CheckedChanged);
             // 
             // chkSongID
             // 
@@ -143,6 +142,7 @@
             this.chkSongID.Checked = true;
             this.chkSongID.CheckState = System.Windows.Forms.CheckState.Checked;
             this.chkSongID.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.chkSongID.Enabled = false;
             this.chkSongID.Location = new System.Drawing.Point(401, 86);
             this.chkSongID.Name = "chkSongID";
             this.chkSongID.Size = new System.Drawing.Size(184, 17);
@@ -156,6 +156,7 @@
             this.btnBegin.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
             this.btnBegin.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(95)))), ((int)(((byte)(129)))), ((int)(((byte)(216)))));
             this.btnBegin.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnBegin.Enabled = false;
             this.btnBegin.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnBegin.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.25F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.btnBegin.ForeColor = System.Drawing.Color.White;
@@ -167,7 +168,6 @@
             this.toolTip1.SetToolTip(this.btnBegin, "Click to begin");
             this.btnBegin.UseVisualStyleBackColor = false;
             this.btnBegin.Visible = false;
-            this.btnBegin.Click += new System.EventHandler(this.btnBegin_Click);
             // 
             // picPin
             // 
@@ -350,108 +350,38 @@
             this.type2,
             this.type3});
             this.mIDIToEDATEncryptionToolStripMenuItem.Name = "mIDIToEDATEncryptionToolStripMenuItem";
-            this.mIDIToEDATEncryptionToolStripMenuItem.Size = new System.Drawing.Size(243, 22);
+            this.mIDIToEDATEncryptionToolStripMenuItem.Size = new System.Drawing.Size(230, 22);
             this.mIDIToEDATEncryptionToolStripMenuItem.Text = "MIDI to EDAT encryption type";
             // 
             // type1
             // 
-            this.type1.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.type1.Checked = true;
-            this.type1.CheckState = System.Windows.Forms.CheckState.Checked;
             this.type1.Name = "type1";
-            this.type1.Size = new System.Drawing.Size(210, 22);
-            this.type1.Text = "Type 1 (edattool.exe)";
-            this.type1.Click += new System.EventHandler(this.type1defaultToolStripMenuItem_Click);
+            this.type1.Size = new System.Drawing.Size(67, 22);
             // 
             // type2
             // 
-            this.type2.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.type2.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
-            this.wait2Seconds,
-            this.wait5Seconds,
-            this.wait10Seconds});
             this.type2.Name = "type2";
-            this.type2.Size = new System.Drawing.Size(210, 22);
-            this.type2.Text = "Type 2 (rebuilder.exe)";
-            this.type2.Click += new System.EventHandler(this.type2_Click);
-            // 
-            // wait2Seconds
-            // 
-            this.wait2Seconds.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.wait2Seconds.Checked = true;
-            this.wait2Seconds.CheckState = System.Windows.Forms.CheckState.Checked;
-            this.wait2Seconds.Name = "wait2Seconds";
-            this.wait2Seconds.Size = new System.Drawing.Size(159, 22);
-            this.wait2Seconds.Text = "Wait 2 seconds";
-            this.wait2Seconds.Click += new System.EventHandler(this.wait2Seconds_Click);
-            // 
-            // wait5Seconds
-            // 
-            this.wait5Seconds.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.wait5Seconds.Name = "wait5Seconds";
-            this.wait5Seconds.Size = new System.Drawing.Size(159, 22);
-            this.wait5Seconds.Text = "Wait 5 seconds";
-            this.wait5Seconds.Click += new System.EventHandler(this.wait5Seconds_Click);
-            // 
-            // wait10Seconds
-            // 
-            this.wait10Seconds.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.wait10Seconds.Name = "wait10Seconds";
-            this.wait10Seconds.Size = new System.Drawing.Size(159, 22);
-            this.wait10Seconds.Text = "Wait 10 seconds";
-            this.wait10Seconds.Click += new System.EventHandler(this.wait10Seconds_Click);
+            this.type2.Size = new System.Drawing.Size(67, 22);
             // 
             // type3
             // 
-            this.type3.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.type3.Name = "type3";
-            this.type3.Size = new System.Drawing.Size(210, 22);
-            this.type3.Text = "Type 3 (make_npdata.exe)";
-            this.type3.Click += new System.EventHandler(this.type3_Click);
+            this.type3.Size = new System.Drawing.Size(67, 22);
             // 
             // encryptReplacementMIDI
             // 
-            this.encryptReplacementMIDI.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.encryptReplacementMIDI.Name = "encryptReplacementMIDI";
-            this.encryptReplacementMIDI.Size = new System.Drawing.Size(243, 22);
-            this.encryptReplacementMIDI.Text = "Encrypt replacement MIDI file(s)";
-            this.encryptReplacementMIDI.Click += new System.EventHandler(this.encryptReplacementMIDI_Click);
+            this.encryptReplacementMIDI.Size = new System.Drawing.Size(230, 22);
             // 
             // encryptReplacementMogg
             // 
-            this.encryptReplacementMogg.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.encryptReplacementMogg.Name = "encryptReplacementMogg";
-            this.encryptReplacementMogg.Size = new System.Drawing.Size(243, 22);
-            this.encryptReplacementMogg.Text = "Encrypt replacement mogg file";
-            this.encryptReplacementMogg.Click += new System.EventHandler(this.encryptReplacementMogg_Click);
+            this.encryptReplacementMogg.Size = new System.Drawing.Size(230, 22);
             // 
             // regionOptionsToolStripMenuItem
             // 
-            this.regionOptionsToolStripMenuItem.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] {
-            this.regionNTSC,
-            this.regionPAL});
             this.regionOptionsToolStripMenuItem.Name = "regionOptionsToolStripMenuItem";
-            this.regionOptionsToolStripMenuItem.Size = new System.Drawing.Size(101, 20);
-            this.regionOptionsToolStripMenuItem.Text = "Region Options";
-            this.regionOptionsToolStripMenuItem.Visible = false;
-            // 
-            // regionNTSC
-            // 
-            this.regionNTSC.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.regionNTSC.Checked = true;
-            this.regionNTSC.CheckState = System.Windows.Forms.CheckState.Checked;
-            this.regionNTSC.Name = "regionNTSC";
-            this.regionNTSC.Size = new System.Drawing.Size(104, 22);
-            this.regionNTSC.Text = "NTSC";
-            this.regionNTSC.Click += new System.EventHandler(this.regionNTSC_Click);
-            // 
-            // regionPAL
-            // 
-            this.regionPAL.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
-            this.regionPAL.Name = "regionPAL";
-            this.regionPAL.Size = new System.Drawing.Size(104, 22);
-            this.regionPAL.Text = "PAL";
-            this.regionPAL.Click += new System.EventHandler(this.regionPAL_Click);
+            this.regionOptionsToolStripMenuItem.Size = new System.Drawing.Size(12, 20);
             // 
             // helpToolStripMenuItem1
             // 
@@ -459,6 +389,31 @@
             this.helpToolStripMenuItem1.Size = new System.Drawing.Size(44, 20);
             this.helpToolStripMenuItem1.Text = "&Help";
             this.helpToolStripMenuItem1.Click += new System.EventHandler(this.helpToolStripMenuItem1_Click);
+            // 
+            // wait2Seconds
+            // 
+            this.wait2Seconds.Name = "wait2Seconds";
+            this.wait2Seconds.Size = new System.Drawing.Size(32, 19);
+            // 
+            // wait5Seconds
+            // 
+            this.wait5Seconds.Name = "wait5Seconds";
+            this.wait5Seconds.Size = new System.Drawing.Size(32, 19);
+            // 
+            // wait10Seconds
+            // 
+            this.wait10Seconds.Name = "wait10Seconds";
+            this.wait10Seconds.Size = new System.Drawing.Size(32, 19);
+            // 
+            // regionNTSC
+            // 
+            this.regionNTSC.Name = "regionNTSC";
+            this.regionNTSC.Size = new System.Drawing.Size(32, 19);
+            // 
+            // regionPAL
+            // 
+            this.regionPAL.Name = "regionPAL";
+            this.regionPAL.Size = new System.Drawing.Size(32, 19);
             // 
             // helpToolStripMenuItem
             // 
@@ -469,6 +424,7 @@
             // 
             this.btnReset.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(95)))), ((int)(((byte)(129)))), ((int)(((byte)(216)))));
             this.btnReset.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnReset.Enabled = false;
             this.btnReset.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnReset.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.25F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.btnReset.ForeColor = System.Drawing.Color.White;
@@ -479,19 +435,18 @@
             this.btnReset.Text = "&Reset";
             this.btnReset.UseVisualStyleBackColor = false;
             this.btnReset.Visible = false;
-            this.btnReset.Click += new System.EventHandler(this.btnReset_Click);
             // 
             // txtFolder
             // 
             this.txtFolder.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
             this.txtFolder.BackColor = System.Drawing.Color.White;
+            this.txtFolder.Enabled = false;
             this.txtFolder.Location = new System.Drawing.Point(12, 60);
             this.txtFolder.Name = "txtFolder";
             this.txtFolder.ReadOnly = true;
             this.txtFolder.Size = new System.Drawing.Size(568, 20);
             this.txtFolder.TabIndex = 48;
-            this.txtFolder.TextChanged += new System.EventHandler(this.txtFolder_TextChanged);
             this.txtFolder.DragDrop += new System.Windows.Forms.DragEventHandler(this.HandleDragDrop);
             this.txtFolder.DragEnter += new System.Windows.Forms.DragEventHandler(this.HandleDragEnter);
             // 
@@ -500,6 +455,7 @@
             this.btnFolder.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(95)))), ((int)(((byte)(129)))), ((int)(((byte)(216)))));
             this.btnFolder.Cursor = System.Windows.Forms.Cursors.Hand;
             this.btnFolder.DialogResult = System.Windows.Forms.DialogResult.Cancel;
+            this.btnFolder.Enabled = false;
             this.btnFolder.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnFolder.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.25F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.btnFolder.ForeColor = System.Drawing.Color.White;
@@ -509,13 +465,13 @@
             this.btnFolder.TabIndex = 49;
             this.btnFolder.Text = "Change &Input Folder";
             this.btnFolder.UseVisualStyleBackColor = false;
-            this.btnFolder.Click += new System.EventHandler(this.btnFolder_Click);
             // 
             // btnRefresh
             // 
             this.btnRefresh.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
             this.btnRefresh.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(95)))), ((int)(((byte)(129)))), ((int)(((byte)(216)))));
             this.btnRefresh.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.btnRefresh.Enabled = false;
             this.btnRefresh.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.btnRefresh.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.25F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.btnRefresh.ForeColor = System.Drawing.Color.White;
@@ -526,12 +482,12 @@
             this.btnRefresh.Text = "Refresh Folder";
             this.btnRefresh.UseVisualStyleBackColor = false;
             this.btnRefresh.Visible = false;
-            this.btnRefresh.Click += new System.EventHandler(this.btnRefresh_Click);
             // 
             // chkRAR
             // 
             this.chkRAR.AutoSize = true;
             this.chkRAR.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.chkRAR.Enabled = false;
             this.chkRAR.Location = new System.Drawing.Point(12, 86);
             this.chkRAR.Name = "chkRAR";
             this.chkRAR.Size = new System.Drawing.Size(189, 17);
@@ -549,13 +505,6 @@
             this.picWorking.TabIndex = 62;
             this.picWorking.TabStop = false;
             this.picWorking.Visible = false;
-            // 
-            // backgroundWorker1
-            // 
-            this.backgroundWorker1.WorkerReportsProgress = true;
-            this.backgroundWorker1.WorkerSupportsCancellation = true;
-            this.backgroundWorker1.DoWork += new System.ComponentModel.DoWorkEventHandler(this.backgroundWorker1_DoWork);
-            this.backgroundWorker1.RunWorkerCompleted += new System.ComponentModel.RunWorkerCompletedEventHandler(this.backgroundWorker1_RunWorkerCompleted);
             // 
             // backgroundWorker2
             // 

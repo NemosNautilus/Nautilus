@@ -760,6 +760,18 @@ namespace Nautilus
                         //stereo kit
                         matrix = DoMatrixPanning(song, matrix, ArrangedChannels, 2, 4);
                         break;
+                    case 7: //only observed in PowerGig songs
+                        matrix = DoMatrixPanning(song, matrix, ArrangedChannels, 1, 0);
+                        matrix = DoMatrixPanning(song, matrix, ArrangedChannels, 2, 1);
+                        matrix = DoMatrixPanning(song, matrix, ArrangedChannels, 2, 3);
+                        matrix = DoMatrixPanning(song, matrix, ArrangedChannels, 2, 5);
+                        break;
+                    case 8: //only observed in PowerGig songs                        
+                        matrix = DoMatrixPanning(song, matrix, ArrangedChannels, 2, 0);
+                        matrix = DoMatrixPanning(song, matrix, ArrangedChannels, 2, 2);
+                        matrix = DoMatrixPanning(song, matrix, ArrangedChannels, 2, 4);
+                        matrix = DoMatrixPanning(song, matrix, ArrangedChannels, 2, 6);
+                        break;
                 }
             }
             //var channel = song.ChannelsDrums;

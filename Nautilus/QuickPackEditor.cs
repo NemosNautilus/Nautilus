@@ -1,4 +1,15 @@
-﻿using System;
+﻿using DocumentFormat.OpenXml.Bibliography;
+using LibOrbisPkg.GP4;
+using LibOrbisPkg.PFS;
+using LibOrbisPkg.PKG;
+using LibOrbisPkg.SFO;
+using Nautilus.LibForge.SongData;
+using Nautilus.Properties;
+using Nautilus.x360;
+using SCEllSharp.NPDRM;
+using SCEllSharp.PKG;
+using SCEllSharp.SFO;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -6,13 +17,10 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Forms;
-using Nautilus.Properties;
-using Nautilus.x360;
-using SCEllSharp.PKG;
-using SCEllSharp.SFO;
-using SCEllSharp.NPDRM;
+using System.Xml.Linq;
 
 namespace Nautilus
 {
@@ -32,7 +40,8 @@ namespace Nautilus
         private string incoming_pack;
         private readonly List<string> PackagesToUnpack;
         public string fileToExtract;
-        private bool isPKG;
+        private bool isPS3PKG;
+        private bool isPS4PKG;
         private bool isDTA;
         
         public QuickPackEditor(MainForm xParent, Color ButtonBackColor, Color ButtonTextColor, string dta = "", string inpack = "")
@@ -107,10 +116,15 @@ namespace Nautilus
                     pack = file;
                     ReadContents();
                 }
-                else if (Path.GetExtension(file) == ".pkg")
+                else if (Path.GetExtension(file) == ".pkg" && Tools.GetPkgType(file) == PkgType.PS3)
                 {
                     pack = file;
-                    ExtractPKG(file);
+                    ParsePS3PKG(file);
+                }
+                else if (Path.GetExtension(file) == ".pkg" && Tools.GetPkgType(file) == PkgType.PS4)
+                {
+                    pack = file;
+                    ParsePS4PKG(file);
                 }
                 else
                 {
@@ -120,7 +134,7 @@ namespace Nautilus
             catch (Exception ex)
             {
                 Log("There was a problem accessing that file");
-                Log("The error says: " + ex.Message);
+                Log("The error says: " + ex.ToString());
                 try
                 {
                     xPackage.CloseIO(); //release in case in case
@@ -128,7 +142,7 @@ namespace Nautilus
                 catch (Exception)
                 {}
             }
-        }
+        }        
 
         public void ReadContents(string file = "")
         {
@@ -428,7 +442,7 @@ namespace Nautilus
 
         private void btnBegin_Click(object sender, EventArgs e)
         {
-            if (isPKG)
+            if (isPS3PKG)
             {
                 MessageBox.Show("Not supported (yet) when working with PKG files", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                 return;
@@ -740,7 +754,7 @@ namespace Nautilus
 
         private void btnRemove_Click(object sender, EventArgs e)
         {
-            if(isPKG)
+            if(isPS3PKG)
             {
                 MessageBox.Show("Not supported (yet) when working with PKG files", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                 return;
@@ -770,7 +784,7 @@ namespace Nautilus
 
         private void btnRestore_Click(object sender, EventArgs e)
         {
-            if (isPKG)
+            if (isPS3PKG)
             {
                 MessageBox.Show("Not supported (yet) when working with PKG files", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                 return;
@@ -1011,6 +1025,12 @@ namespace Nautilus
             Log("dePACKing your files ... sit tight");
             Log("THIS MIGHT TAKE A WHILE. DON'T CLOSE ME DOWN!");
 
+            if (isPS3PKG || isPS4PKG)
+            {
+                picWorking.Visible = true;
+                btnExtract.Enabled = false;
+                btnDePack.Enabled = false;
+            }
             EnableDisable(false, true);
             ChangeCursors(true);
             var tempfolder = Application.StartupPath + "\\quickpackeditor\\";
@@ -1070,18 +1090,18 @@ namespace Nautilus
             }
             foreach (var file in PackagesToUnpack.TakeWhile(file => !backgroundWorker1.CancellationPending))
             {
-                if (isPKG)
+                if (isPS3PKG)
                 {
-                    Log("Extracting files from PKG pack '" + Path.GetFileName(file) + "'");                    
+                    Log("Extracting files from PS3 PKG pack '" + Path.GetFileName(file) + "'");                    
                     var shortPath = Path.GetFileNameWithoutExtension(file).Replace(" ", "").Replace("-", "").Replace("_", "").Replace("'", "").Trim();                                       
                     var success = Tools.ExtractPS3PKG(file, outputFolder + shortPath + "\\");
                     if (success)
                     {
-                        Log("Extracted PKG pack contents successfully");
+                        Log("Extracted PS3 PKG pack contents successfully");
                     }
                     else
                     {
-                        Log("Error extracting files from input PKG pack");
+                        Log("Error extracting files from input PS3 PKG pack");
                     }
                     var DTA = Directory.GetFiles(outputFolder + shortPath, "songs.dta", SearchOption.AllDirectories).FirstOrDefault();
                     if (string.IsNullOrEmpty(DTA)) continue;
@@ -1198,8 +1218,8 @@ namespace Nautilus
                         pkg.SetDRMType(NPDRMType.Free);
                         //pkg.SetContentType(PKGContentType.GameData);
                         pkg.SetContentType((PKGContentType)5);
-                        pkg.SetFlags(PKGFlags.EBOOT | PKGFlags.CumulativePatch | PKGFlags.RenameDirectory |
-                                     PKGFlags.DiscBinded | PKGFlags.Unknown_0x8);                     
+                        pkg.SetFlags(SCEllSharp.PKG.PKGFlags.EBOOT | SCEllSharp.PKG.PKGFlags.CumulativePatch | SCEllSharp.PKG.PKGFlags.RenameDirectory |
+                                     SCEllSharp.PKG.PKGFlags.DiscBinded | SCEllSharp.PKG.PKGFlags.Unknown_0x8);                     
                         
                         // enumerate through all our input files
                         foreach (string pkgFile in Directory.EnumerateFileSystemEntries(pkgFolder, "*", SearchOption.AllDirectories))
@@ -1215,20 +1235,7 @@ namespace Nautilus
                                 pkg.AddFile(dir);
                             }
                             else if (File.Exists(pkgFile))
-                            {
-                                /*if (pkgFileName != "PARAM.SFO")
-                                {                                    
-                                    FileStream fs = File.Open(pkgFile, FileMode.Open, FileAccess.Read);
-                                    openStreams.Add(fs);
-                                    PKGFileFlags flags = PKGFileFlags.Overwrites | PKGFileFlags.NPDRM;
-                                    if (pkgFileName.EndsWith(".BIN") || pkgFileName.EndsWith(".self"))
-                                        flags |= PKGFileFlags.SELF;
-                                    else
-                                        flags |= PKGFileFlags.EDAT;
-                                    PKGFile file1 = new PKGFile(pkgFileName, flags, fs);
-                                    pkg.AddFile(file1);
-                                }*/
-
+                            {                              
                                 if (pkgFileName != "PARAM.SFO")
                                 {
                                     FileStream fs = File.Open(pkgFile, FileMode.Open, FileAccess.Read);
@@ -1289,6 +1296,51 @@ namespace Nautilus
                         }
                     }
                     Tools.DeleteFolder(outputFolder + shortPath + "\\", true);
+                    continue;
+                }
+                else if (isPS4PKG)
+                {
+                    Tools.DeleteFolder(tempFolder, true);
+                    Directory.CreateDirectory(tempFolder);
+                    var success = ExtractFPKG(pack, tempFolder);
+                    var gp4 = Path.Combine(tempFolder, "Project.gp4");
+
+                    var dtas = Directory.GetFiles(tempFolder, "*.songdta_ps4", SearchOption.AllDirectories);
+                    var dtaCounter = 0;
+
+                    foreach (var dta in dtas)
+                    {
+                        dtaCounter++;
+                        Log($"dePACKing song {dtaCounter} of {Songs.Count}");
+                        try
+                        {
+                            var song = ParsePS4SongMetadata(File.ReadAllBytes(dta));
+
+                            string shortName = Path.GetFileName(Path.GetDirectoryName(dta));
+
+                            string songTitle = song.Artist + " - " + song.Name;
+
+                            string output = Path.Combine(outputFolder, Tools.CleanString(songTitle, false) + ".pkg");
+
+                            BuildSingleSongFPKG(gp4, shortName, songTitle, output);
+
+                            if (File.Exists(output))
+                            {
+                                counter++;
+                                Log($"Successfully dePACKed song {songTitle}");
+                            }
+                            else
+                            {
+                                Log($"Failed to dePACK song {songTitle}");
+                            }
+                            
+                        }
+                        catch (Exception ex)
+                        {
+                            Log($"Error dePACKing {dta}:");
+                            Log(ex.Message);
+                        }
+                    }
                     continue;
                 }
                 
@@ -1426,7 +1478,7 @@ namespace Nautilus
 
             if (counter > 0)
             {
-                Log("Successfully dePACKaged " + counter + (counter > 1 ? " files" : " file"));
+                Log("Successfully dePACKed " + counter + (counter > 1 ? " files" : " file"));
                 if (openFolderAfterDePACK.Checked)
                 {
                     Process.Start(outputFolder);
@@ -1434,7 +1486,7 @@ namespace Nautilus
             }
             else
             {
-                Log("Failed to dePACKage any files");
+                Log("Failed to dePACK any files");
             }
 
             if (PackagesToUnpack.Count > 1)
@@ -1443,8 +1495,320 @@ namespace Nautilus
             }
         }
 
+        private SongData ParsePS4SongMetadata(byte[] dtaBytes)
+        {
+            var song = new SongData();
+            song.Initialize();
+
+            using (var ms = new MemoryStream(dtaBytes, false))
+            {
+                var ps4Data = new SongDataReader(ms);
+                var songData = ps4Data.Read();
+
+                song.SongId = (int)songData.SongId;
+                song.GameVersion = songData.Version;
+                song.PreviewStart = (int)songData.PreviewStart;
+                song.PreviewEnd = (int)songData.PreviewEnd;
+                song.Name = songData.Name;
+                song.Artist = songData.Artist;
+                song.Album = songData.AlbumName;
+                song.YearReleased = songData.AlbumYear;
+                song.TrackNumber = songData.AlbumTrackNumber;
+                song.Genre = Parser.doGenre(songData.Genre, false);
+                song.RawGenre = songData.Genre;
+                song.Length = (int)songData.SongLength;
+                song.GuitarDiff = Parser.GuitarDiff((int)songData.GuitarRank);
+                song.BassDiff = Parser.BassDiff((int)songData.BassRank);
+                song.DrumsDiff = Parser.DrumDiff((int)songData.DrumRank);
+                song.VocalsDiff = Parser.VocalsDiff((int)songData.VocalsRank);
+                song.BandDiff = Parser.BandDiff((int)songData.BandRank);
+                song.KeysDiff = Parser.KeysDiff((int)songData.KeysRank);
+                song.ProKeysDiff = Parser.ProKeysDiff((int)songData.RealKeysRank);
+                song.Master = !songData.Cover;
+                song.VocalParts = songData.VocalParts;
+                song.ShortName = songData.Shortname;
+                song.Source = songData.GameOrigin;
+            }
+
+            return song;
+        }
+
+        public static void BuildSingleSongFPKG(
+            string originalGp4,
+            string shortName,
+            string songTitle,
+            string outputFile)
+        {
+            string sourceRoot = Path.GetDirectoryName(
+                Path.GetFullPath(originalGp4));
+
+            outputFile = Path.GetFullPath(outputFile);
+
+            string outputFolder = Path.GetDirectoryName(outputFile);
+
+            Directory.CreateDirectory(outputFolder);
+
+            if (File.Exists(outputFile))
+                throw new IOException("Output file already exists.");
+
+            string workFolder = Path.Combine(
+                outputFolder,
+                "_fpkg_" + Guid.NewGuid().ToString("N"));
+
+            Directory.CreateDirectory(workFolder);
+
+            try
+            {
+                var doc = XDocument.Load(originalGp4);
+
+                var package = doc.Root
+                    .Element("volume")
+                    .Element("package");
+
+                string originalContentId =
+                    (string)package.Attribute("content_id");
+
+                string contentId = CreateSplitContentId(
+                    originalContentId,
+                    shortName);
+
+                package.SetAttributeValue("content_id", contentId);
+
+                string songPrefix = "songs/" + shortName + "/";
+
+                var files = doc.Root.Element("files");
+
+                // Remove files belonging to other songs.
+                foreach (var file in files.Elements("file").ToList())
+                {
+                    string target = ((string)file.Attribute("targ_path"))
+                        .Replace('\\', '/');
+
+                    if (target.StartsWith(
+                            "songs/",
+                            StringComparison.OrdinalIgnoreCase) &&
+                        !target.StartsWith(
+                            songPrefix,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        file.Remove();
+                    }
+                }
+
+                // Remove other song directory declarations.
+                var songsDir = doc.Root.Element("rootdir")
+                    .Elements("dir")
+                    .FirstOrDefault(d =>
+                        string.Equals(
+                            (string)d.Attribute("targ_name"),
+                            "songs",
+                            StringComparison.OrdinalIgnoreCase));
+
+                if (songsDir == null)
+                    throw new InvalidDataException("Missing songs directory.");
+
+                foreach (var dir in songsDir.Elements("dir").ToList())
+                {
+                    if (!string.Equals(
+                        (string)dir.Attribute("targ_name"),
+                        shortName,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        dir.Remove();
+                    }
+                }
+
+                // Copy only the files referenced by the modified GP4.
+                foreach (var file in files.Elements("file"))
+                {
+                    string original = (string)file.Attribute("orig_path");
+                    string target = (string)file.Attribute("targ_path");
+
+                    string sourcePath = SafeProjectPath(
+                        sourceRoot, original);
+
+                    string destinationPath = SafeProjectPath(
+                        workFolder, target);
+
+                    Directory.CreateDirectory(
+                        Path.GetDirectoryName(destinationPath));
+
+                    File.Copy(sourcePath, destinationPath, false);
+
+                    // Source paths are now relative to our new project.
+                    file.SetAttributeValue("orig_path", target);
+                }
+
+                // Verify that we're actually building a single song.
+                var metadata = Directory.GetFiles(
+                    workFolder,
+                    "*.songdta_ps4",
+                    SearchOption.AllDirectories);
+
+                if (metadata.Length != 1)
+                {
+                    throw new InvalidDataException(
+                        "The new package must contain exactly one song.");
+                }
+
+                UpdateSfo(
+                    Path.Combine(workFolder, "sce_sys", "param.sfo"),
+                    contentId,
+                    songTitle);
+
+                string newGp4 = Path.Combine(
+                    workFolder, "Project.gp4");
+
+                doc.Save(newGp4);
+
+                // Build the new package using Maxton's library.
+                Gp4Project project;
+
+                using (var stream = File.OpenRead(newGp4))
+                {
+                    project = Gp4Project.ReadFrom(stream);
+                }
+
+                var properties = PkgProperties.FromGp4(
+                    project,
+                    workFolder);
+
+                string stagedPkg = Path.Combine(
+                    workFolder, "output.pkg");
+
+                new PkgBuilder(properties).Write(stagedPkg);
+
+                File.Move(stagedPkg, outputFile);
+            }
+            finally
+            {
+                try
+                {
+                    Directory.Delete(workFolder, true);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine(
+                        "FPKG cleanup: " + ex.Message);
+                }
+            }
+        }
+
+        private static string CreateSplitContentId(
+            string originalContentId,
+            string shortName)
+        {
+            int separator = originalContentId.LastIndexOf('-');
+
+            if (separator < 0 ||
+                originalContentId.Length - separator - 1 != 16)
+            {
+                throw new InvalidDataException(
+                    "Invalid original content ID.");
+            }
+
+            string prefix = originalContentId.Substring(0, separator + 1);
+
+            using (var sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(
+                    Encoding.UTF8.GetBytes(
+                        originalContentId + "|" +
+                        shortName.ToLowerInvariant()));
+
+                string suffix = BitConverter
+                    .ToString(hash, 0, 8)
+                    .Replace("-", "");
+
+                return prefix + suffix;
+            }
+        }
+
+        private static void UpdateSfo(
+            string sfoPath,
+            string contentId,
+            string title)
+        {
+            using (var stream = File.Open(
+                sfoPath, FileMode.Open, FileAccess.ReadWrite))
+            {
+                var sfo = ParamSfo.FromStream(stream);
+
+                SetSfoString(sfo, "CONTENT_ID", contentId);
+                SetSfoString(sfo, "TITLE", title);
+
+                stream.SetLength(0);
+                stream.Position = 0;
+
+                sfo.Write(stream);
+            }
+        }
+
+        private static void SetSfoString(
+            ParamSfo sfo,
+            string name,
+            string value)
+        {
+            var existing = sfo[name];
+
+            if (existing == null ||
+                existing.Type != SfoEntryType.Utf8)
+            {
+                throw new InvalidDataException(
+                    "Invalid SFO entry: " + name);
+            }
+
+            int maxLength = existing.MaxLength;
+
+            if (Encoding.UTF8.GetByteCount(value) >= maxLength)
+            {
+                throw new ArgumentException(
+                    "Value too long for SFO entry: " + name);
+            }
+
+            sfo.Values.Remove(existing);
+
+            sfo[name] = Value.Create(
+                name,
+                SfoEntryType.Utf8,
+                value,
+                maxLength);
+        }
+
+        private static string SafeProjectPath(
+            string root, string relativePath)
+        {
+            if (string.IsNullOrWhiteSpace(relativePath) ||
+                Path.IsPathRooted(relativePath))
+            {
+                throw new IOException("Invalid project path.");
+            }
+
+            string fullRoot = Path.GetFullPath(root)
+                .TrimEnd(
+                    Path.DirectorySeparatorChar,
+                    Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+
+            string fullPath = Path.GetFullPath(
+                Path.Combine(fullRoot, relativePath));
+
+            if (!fullPath.StartsWith(
+                fullRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException("Unsafe project path.");
+            }
+
+            return fullPath;
+        }
+
         private void backgroundWorker1_RunWorkerCompleted(object sender, System.ComponentModel.RunWorkerCompletedEventArgs e)
         {
+            var outputFolder = Path.GetDirectoryName(PackagesToUnpack[0]) + "\\dePACKed files\\";
+            if (Directory.Exists(outputFolder))
+            {
+                Process.Start("explorer.exe", "\"" + outputFolder + "\"");
+            }
             EndWorkers();
             btnDePack.Text = "dePACK";
             toolTip1.SetToolTip(btnDePack, "Click to begin dePACKing process");
@@ -1741,33 +2105,22 @@ namespace Nautilus
         }
 
         private void btnExtract_Click(object sender, EventArgs e)
-        {
-            if (isPKG)
+        {            
+            if (isPS3PKG || isPS4PKG)
             {
-                var query = MessageBox.Show("Extracting individual PKG files out of a pack is not supported, but I can extract this entire PKG file to a folder\n" +
+                var console = isPS3PKG ? "PS3" : "PS4";
+                var query = MessageBox.Show($"Extracting individual PKG files out of a pack is not supported, but I can extract this entire {console} PKG file to a folder\n" +
                     "\nClick Yes to extract all contents to a folder\nClick No to cancel", "Extract All?", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (query == DialogResult.No) return;
-
-                Log("Extracting PS3 PKG file ... sit tight");
+                Log($"Extracting {console} PKG file ... sit tight");
                 Log("THIS MIGHT TAKE A WHILE. DON'T CLOSE ME DOWN!");
-
                 picWorking.Visible = true;
+                btnExtract.Enabled = false;
+                btnDePack.Enabled = false;
                 Application.DoEvents();
-
-                var success = Tools.ExtractPS3PKG(pack, pack + "_extracted\\");
-                if (success)
-                {
-                    Log("Extracted PKG pack contents successfully");
-                }
-                else
-                {
-                    Log("Error extracting files from input PKG pack");
-                }
-
-                picWorking.Visible = false;
-                Application.DoEvents();
+                backgroundWorker5.RunWorkerAsync();
                 return;
-            }
+            }            
 
             Log("Extracting the selected file ... sit tight");
             Log("THIS MIGHT TAKE A WHILE. DON'T CLOSE ME DOWN!");
@@ -1782,6 +2135,59 @@ namespace Nautilus
                 return;
             }
             backgroundWorker4.RunWorkerAsync();
+        }
+
+        public bool ExtractFPKG(
+            string pkgPath,
+            string outPath,
+            string passcode = null)
+        {
+            if (!File.Exists(pkgPath) ||
+                string.IsNullOrWhiteSpace(outPath))
+            {
+                return false;
+            }
+
+            try
+            {
+                if (Tools.GetPkgType(pkgPath) != PkgType.PS4)
+                    return false;
+
+                Directory.CreateDirectory(outPath);
+
+                // Never overwrite an existing extraction.
+                if (Directory.EnumerateFileSystemEntries(outPath).Any())
+                {
+                    Debug.WriteLine("FPKG extraction directory is not empty.");
+                    return false;
+                }
+
+                Gp4Creator.CreateProjectFromPKG(
+                    outPath,
+                    pkgPath,
+                    passcode);
+
+                // Verify that the required rebuilding files exist.
+                if (!File.Exists(Path.Combine(outPath, "Project.gp4")))
+                    return false;
+
+                if (!File.Exists(Path.Combine(
+                    outPath, "sce_sys", "param.sfo")))
+                {
+                    return false;
+                }
+
+                // Verify that song metadata was extracted.
+                return Directory.EnumerateFiles(
+                    outPath,
+                    "*.songdta_ps4",
+                    SearchOption.AllDirectories).Any();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("FPKG project extraction failed: " + ex);
+                return false;
+            }
         }
 
         private void backgroundWorker4_DoWork(object sender, System.ComponentModel.DoWorkEventArgs e)
@@ -1940,7 +2346,7 @@ namespace Nautilus
             
         }
 
-        private void ExtractPKG(string file)
+        private void ParsePS3PKG(string file)
         {
             var folder = Application.StartupPath + "\\pack\\";
             if (!Directory.Exists(folder))
@@ -1952,7 +2358,183 @@ namespace Nautilus
             {
                 ReadDTA(dtaBytes);
             }        
-            isPKG = true;
+            isPS3PKG = true;
+            DoPSMode();
+        }
+
+        private void DoPSMode()
+        {
+            btnExtract.Text = "Extract Package";
+            btnSelect.Visible = false;
+            btnRemove.Visible = false;
+            btnClear.Visible = false;
+            btnRestore.Visible = false;
+            btnRePack.Visible = false;
+            btnDePack.Visible = true;
+            btnDePack.Enabled = Songs.Count > 1;
+            btnExtract.Visible = true;
+            btnExtract.Enabled = true;
+            radioDTA.Enabled = false;
+            radioPack.Enabled = false;
+            chkBackup.Enabled = false;
+        }
+
+        private void ParsePS4PKG(string file)
+        {
+            var folder = Application.StartupPath + "\\pack\\";
+            if (!Directory.Exists(folder))
+            {
+                Directory.CreateDirectory(folder);
+            }
+
+            Log($"Reading contents of file {Path.GetFileName(file)}");
+
+            var songs = ReadFPKGSongMetadata(file);
+            Songs = new List<SongData>();
+
+            foreach (var s in songs)
+            {
+                var song = new SongData();
+                song.Initialize();
+
+                using (MemoryStream ms = new MemoryStream(s.Value))
+                {
+                    var ps4Data = new SongDataReader(ms);
+                    var songData = ps4Data.Read();
+                    song.SongId = (int)songData.SongId;
+                    song.GameVersion = songData.Version;
+                    song.PreviewStart = (int)songData.PreviewStart;
+                    song.PreviewEnd = (int)songData.PreviewEnd;
+                    song.Name = songData.Name;
+                    song.Artist = songData.Artist;
+                    song.Album = songData.AlbumName;
+                    song.YearReleased = songData.AlbumYear;
+                    song.TrackNumber = songData.AlbumTrackNumber;
+                    song.Genre = Parser.doGenre(songData.Genre, false);
+                    song.RawGenre = songData.Genre;
+                    song.Length = (int)songData.SongLength;
+                    song.GuitarDiff = Parser.GuitarDiff((int)songData.GuitarRank);
+                    song.BassDiff = Parser.BassDiff((int)songData.BassRank);
+                    song.DrumsDiff = Parser.DrumDiff((int)songData.DrumRank);
+                    song.VocalsDiff = Parser.VocalsDiff((int)songData.VocalsRank);
+                    song.BandDiff = Parser.BandDiff((int)songData.BandRank);
+                    song.KeysDiff = Parser.KeysDiff((int)songData.KeysRank);
+                    song.ProKeysDiff = Parser.ProKeysDiff((int)songData.RealKeysRank);
+                    song.Master = !songData.Cover;
+                    song.VocalParts = songData.VocalParts;
+                    song.ShortName = songData.Shortname;
+                    song.Source = songData.GameOrigin;
+                }
+                Songs.Add(song);
+            }
+                        
+            if (picWorking.Visible) //background worker running, need to invoke
+            {
+                lstSongs.Invoke(new MethodInvoker(() => lstSongs.Items.Clear()));
+            }
+            else
+            {
+                lstSongs.Items.Clear();
+            }
+            PopulateEntries();
+            Log("Found " + Songs.Count + " song " + (Songs.Count == 1 ? "entry" : "entries"));
+            if (Songs.Count > 0)
+            {
+                if (picWorking.Visible) //background worker running, need to invoke
+                {
+                    btnDePack.Invoke(new MethodInvoker(() => btnDePack.Visible = true));
+                    btnDePack.Invoke(new MethodInvoker(() => btnDePack.Enabled = true));
+                }
+                else
+                {
+                    btnDePack.Visible = true;
+                    btnDePack.Enabled = true;
+                }
+            }
+
+            isPS4PKG = true;
+            DoPSMode();
+        }
+
+        public static Dictionary<string, byte[]> ReadFPKGSongMetadata(
+            string pkgPath,
+            string passcode = null)
+        {
+            var songs = new Dictionary<string, byte[]>(
+                StringComparer.Ordinal);
+
+            Pkg pkg;
+
+            // Read the package metadata.
+            using (var s = File.OpenRead(pkgPath))
+            {
+                pkg = new PkgReader(s).ReadPkg();
+            }
+
+            var ekpfs = EkPfsFromPasscode(pkg, passcode);
+
+            long pfsOffset = checked((long)pkg.Header.pfs_image_offset);
+            long pfsSize = checked((long)pkg.Header.pfs_image_size);
+
+            // Open a regular FileStream instead of memory mapping.
+            using (var fs = File.OpenRead(pkgPath))
+            {
+                if (pfsOffset < 0 ||
+                    pfsSize <= 0 ||
+                    pfsOffset > fs.Length ||
+                    pfsSize > fs.Length - pfsOffset)
+                {
+                    throw new InvalidDataException(
+                        "Invalid PFS image offset or size.");
+                }
+
+                using (var reader = new LibOrbisPkg.Util.StreamReader(
+                    fs, pfsOffset))
+                {
+                    var outerPfs = new PfsReader(
+                        reader,
+                        pkg.Header.pfs_flags,
+                        ekpfs,
+                        null,
+                        null);
+
+                    var inner = new PfsReader(
+                        new PFSCReader(
+                            outerPfs.GetFile("pfs_image.dat").GetView()));
+
+                    foreach (var f in inner.GetAllFiles())
+                    {
+                        if (!f.FullName.EndsWith(
+                            ".songdta_ps4",
+                            StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        if (f.size <= 0 || f.size > 4 * 1024 * 1024)
+                        {
+                            throw new InvalidDataException(
+                                "Invalid song metadata size: " + f.FullName);
+                        }
+
+                        var data = new byte[(int)f.size];
+
+                        f.GetView().Read(0, data, 0, data.Length);
+
+                        songs.Add(f.FullName, data);
+                    }
+                }
+            }
+
+            return songs;
+        }
+
+        private static byte[] EkPfsFromPasscode(Pkg pkg, string passcode)
+        {
+            if (passcode == null || passcode == "" || passcode == "fake")
+                return pkg.GetEkpfs();
+            else
+                return LibOrbisPkg.Util.Crypto.ComputeKeys(pkg.Header.content_id, passcode, 1);
         }
 
         private void signAsCON_Click(object sender, EventArgs e)
@@ -1965,6 +2547,29 @@ namespace Nautilus
         {
             signAsCON.Checked = false;
             signAsLIVE.Checked = true;
+        }
+
+        private void backgroundWorker5_DoWork(object sender, System.ComponentModel.DoWorkEventArgs e)
+        {
+            var outFolder = pack + "_extracted\\";
+            var console = isPS3PKG ? "PS3" : "PS4";
+            var success = isPS3PKG ? Tools.ExtractPS3PKG(pack, outFolder) : ExtractFPKG(pack, outFolder);
+            if (success)
+            {
+                Log($"Extracted {console} PKG pack contents successfully");
+            }
+            else
+            {
+                Log($"Error extracting files from input {console} PKG pack");
+            }
+        }
+
+        private void backgroundWorker5_RunWorkerCompleted(object sender, System.ComponentModel.RunWorkerCompletedEventArgs e)
+        {
+            btnExtract.Enabled = true;
+            btnDePack.Enabled = true;
+            picWorking.Visible = false;
+            Application.DoEvents();
         }
     }
 }

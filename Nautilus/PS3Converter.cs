@@ -21,25 +21,18 @@ namespace Nautilus
 {
     public partial class PS3Converter : Form
     {
-        private static List<string> inputFiles;
         private DateTime endTime;
         private DateTime startTime;
-        private readonly string PS3Folder;
         private readonly MainForm xMainForm;
-        private readonly string rar;
         private string SongName;
         private string SongArtist;
         private string internalName;
         private readonly NemoTools Tools;
         private readonly MoggSplitter Splitter;
         private readonly DTAParser Parser;
-        private readonly string bin;
         private readonly string MergedSongsFolder;
-        private readonly string AllSongsFolder;
         private readonly string ToMergeFolder;
         private readonly string MergeDTA;
-        private readonly string CONFolder;        
-        private readonly string DataFolder;
         private readonly nTools nautilus3;
         private int fixCounter;
         private int fixSuccess;
@@ -52,221 +45,54 @@ namespace Nautilus
         private int currentChannel;
         private bool isLinosSpecial;
 
-        public PS3Converter(MainForm xParent, Color ButtonBackColor, Color ButtonTextColor)
+        public PS3Converter(MainForm xParent,
+    Color ButtonBackColor, Color ButtonTextColor)
         {
             xMainForm = xParent;
             InitializeComponent();
+
             Tools = new NemoTools();
             Parser = new DTAParser();
             Splitter = new MoggSplitter();
-            inputFiles = new List<string>();
-            conFiles = new List<string>();
-            PS3Folder = Application.StartupPath + "\\ps3\\";
-            MergedSongsFolder = PS3Folder + "Merged Songs\\";
-            AllSongsFolder = PS3Folder + "All Songs\\";
-            ToMergeFolder = PS3Folder + "Songs to Merge\\";
-            CONFolder = PS3Folder + "CONs\\";
-            MergeDTA = MergedSongsFolder + "songs.dta";
-            DataFolder = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) + "\\nautilus\\";
-            bin = Application.StartupPath + "\\bin\\";
             nautilus3 = new nTools();
-            LoadConfig();
-            if (!Directory.Exists(MergedSongsFolder))
-            {
-                Directory.CreateDirectory(MergedSongsFolder);
-            }
-            if (!Directory.Exists(AllSongsFolder))
-            {
-                Directory.CreateDirectory(AllSongsFolder);
-            }
-            if (!Directory.Exists(ToMergeFolder))
-            {
-                Directory.CreateDirectory(ToMergeFolder);
-            }
-            if (!Directory.Exists(CONFolder))
-            {
-                Directory.CreateDirectory(CONFolder);
-            }
+
+            conFiles = new List<string>();
+
+            var ps3Folder = Path.Combine(
+                Application.StartupPath, "ps3");
+
+            MergedSongsFolder = Path.Combine(
+                ps3Folder, "Merged Songs") + "\\";
+
+            ToMergeFolder = Path.Combine(
+                ps3Folder, "Songs to Merge") + "\\";
+
+            MergeDTA = Path.Combine(
+                MergedSongsFolder, "songs.dta");
+
+            Directory.CreateDirectory(MergedSongsFolder);
+            Directory.CreateDirectory(ToMergeFolder);
+
             if (!File.Exists(MergeDTA))
             {
-                //create blank file
-                File.Create(MergeDTA);
+                File.Create(MergeDTA).Dispose();
             }
-            chkMerge.Enabled = File.Exists(MergeDTA);
-            mergeSongsToolStrip.Enabled = chkMerge.Enabled;
-            managePackDTAFile.Enabled = chkMerge.Enabled;
-            var formButtons = new List<Button> { btnReset, btnRefresh,btnFolder,btnBegin, btnOnyx};
-            foreach (var button in formButtons)
-            {
-                button.BackColor = ButtonBackColor;
-                button.ForeColor = ButtonTextColor;
-                button.FlatAppearance.MouseOverBackColor = button.BackColor == Color.Transparent ? Color.FromArgb(127, Color.AliceBlue.R, Color.AliceBlue.G, Color.AliceBlue.B) : Tools.LightenColor(button.BackColor);
-            }
-            rar = bin + "rar.exe";
-            if (!File.Exists(rar))
-            {
-                MessageBox.Show("Can't find rar.exe ... I won't be able to create RAR files for your songs without it",
-                                "Missing Executable", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                chkRAR.Checked = false;
-                chkRAR.Enabled = false;
-            }
-            toolTip1.SetToolTip(btnBegin, "Click to begin process");
-            toolTip1.SetToolTip(btnFolder, "Click to select the input folder");
-            toolTip1.SetToolTip(btnRefresh, "Click to refresh if the contents of the folder have changed");
-            toolTip1.SetToolTip(txtFolder, "This is the working directory");
-            toolTip1.SetToolTip(lstLog, "This is the application log. Right click to export");
-        }
 
-        private void LoadConfig()
-        {
-            var config = Application.StartupPath + "\\bin\\config\\ps3.config";
-            var backup = DataFolder + Path.GetFileName(config);
-            if (!File.Exists(config) && File.Exists(backup))
-            {
-                if (MessageBox.Show("It looks like you don't have a PS3 configuration file in the /bin folder, but I found a backup. Do you want me to " +
-                                    "restore that?\n\n[RECOMMENDED]\nClick Yes to restore and continue from the last numeric ID you used\n\n" +
-                                    "[NOT RECOMMENDED]\nClick No to ignore and start over - LIKELY TO CAUSE ID CONFLICTS!", Text, MessageBoxButtons.YesNo,
-                                    MessageBoxIcon.Question) == DialogResult.Yes)
-                {
-                    File.Copy(backup, config);
-                    
-                }
-            }
-            if (File.Exists(config))
-            {
-                var sr = new StreamReader(config);
-                try
-                {
-                    var line = sr.ReadLine();
-                    if (line.Contains("CurrentSongID")) //old config file, delete it
-                    {
-                        sr.Dispose();
-                        Tools.DeleteFile(config);
-                        return;
-                    }
-                    sr.ReadLine();
-                    sr.ReadLine();
-                    regionNTSC.Checked = sr.ReadLine().Contains("True");
-                    regionPAL.Checked = !regionNTSC.Checked;
-                    var type = Convert.ToInt16(Tools.GetConfigString(sr.ReadLine()));
-                    type1.Checked = false;
-                    type2.Checked = false;
-                    type3.Checked = false;
-                    switch (type)
-                    {
-                        default:
-                            type1.Checked = true;
-                            break;
-                        case 2:
-                            type2.Checked = true;
-                            break;
-                        case 3:
-                            type3.Checked = true;
-                            break;
-                    }
-                    var wait = Convert.ToInt16(Tools.GetConfigString(sr.ReadLine()));
-                    wait2Seconds.Checked = false;
-                    wait5Seconds.Checked = false;
-                    wait10Seconds.Checked = false;
-                    switch (wait)
-                    {
-                        default:
-                            wait2Seconds.Checked = true;
-                            break;
-                        case 5:
-                            wait5Seconds.Checked = true;
-                            break;
-                        case 10:
-                            wait10Seconds.Checked = true;
-                            break;
-                    }
-                }
-                catch (Exception)
-                {
-                    regionNTSC.Checked = true;
-                    type1.Checked = true;
-                    wait2Seconds.Checked = true;
-                }
-                sr.Dispose();
-            }
-        }             
+            mergeSongsToolStrip.Enabled = File.Exists(MergeDTA);
+            managePackDTAFile.Enabled = File.Exists(MergeDTA);
 
-        private void SaveConfig()
-        {
-            var config = Application.StartupPath + "\\bin\\config\\ps3.config";
-            var backup = DataFolder + Path.GetFileName(config);
+            btnOnyx.BackColor = ButtonBackColor;
+            btnOnyx.ForeColor = ButtonTextColor;
 
-            var sw = new StreamWriter(config, false);
-            try
-            {
-                sw.WriteLine("SongIDPrefix=" + 0);
-                sw.WriteLine("AuthorID=" + 0);
-                sw.WriteLine("CurrentSongNumber=" + 0);
-                sw.WriteLine("UseNTSC=" + regionNTSC.Checked);
-                int type;
-                if (type1.Checked)
-                {
-                    type = 1;
-                }
-                else if (type2.Checked)
-                {
-                    type = 2;
-                }
-                else
-                {
-                    type = 3;
-                }
-                sw.WriteLine("EncryptionType=" + type);
-                int wait;
-                if (wait2Seconds.Checked)
-                {
-                    wait = 2;
-                }
-                else if (wait5Seconds.Checked)
-                {
-                    wait = 5;
-                }
-                else
-                {
-                    wait = 10;
-                }
-                sw.WriteLine("Type2Wait=" + wait);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("There was an error saving the song ID configuration file\nThis is what happened:\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-            }
-            sw.Dispose();
+            btnOnyx.FlatAppearance.MouseOverBackColor =
+                btnOnyx.BackColor == Color.Transparent
+                    ? Color.FromArgb(127, Color.AliceBlue.R,
+                        Color.AliceBlue.G, Color.AliceBlue.B)
+                    : Tools.LightenColor(btnOnyx.BackColor);
 
-            try
-            {
-                Tools.DeleteFile(backup);
-                File.Copy(config, backup);
-            }
-            catch (Exception)
-            {}
-        }
-
-        private void btnFolder_Click(object sender, EventArgs e)
-        {
-            //if user selects new folder, assign that value
-            //if user cancels or selects same folder, this forces the text_changed event to run again
-            var tFolder = txtFolder.Text;
-            var ofd = new FolderPicker
-            {
-                InputPath = tFolder,
-                Title = "Select folder where your source files are",
-            };
-            if (ofd.ShowDialog(IntPtr.Zero) == true)
-            {
-                txtFolder.Text = ofd.ResultPath;
-                Tools.CurrentFolder = txtFolder.Text;
-            }
-            else
-            {
-                txtFolder.Text = tFolder;
-            }
-        }
+            toolTip1.SetToolTip(lstLog,
+               "This is the application log. Right click to export");
+        }  
 
         private void Log(string message)
         {
@@ -280,72 +106,7 @@ namespace Nautilus
                 lstLog.Items.Add(message);
                 lstLog.SelectedIndex = lstLog.Items.Count - 1;
             }
-        }
-        
-        private void txtFolder_TextChanged(object sender, EventArgs e)
-        {
-            if (picWorking.Visible) return;
-            inputFiles.Clear();
-            if (string.IsNullOrWhiteSpace(txtFolder.Text))
-            {
-                btnRefresh.Visible = false;
-            }
-            btnRefresh.Visible = true;
-            chkMerge.Enabled = File.Exists(MergeDTA);
-            mergeSongsToolStrip.Enabled = chkMerge.Enabled;
-            managePackDTAFile.Enabled = chkMerge.Enabled;
-            if (txtFolder.Text != "")
-            {
-                Tools.CurrentFolder = txtFolder.Text;
-                Log("");
-                Log("Reading input directory ... hang on");
-                try
-                {
-                    var inFiles = Directory.GetFiles(txtFolder.Text);
-                    foreach (var file in inFiles)
-                    {
-                        try
-                        {
-                            if (VariousFunctions.ReadFileType(file) == XboxFileType.STFS)
-                            {
-                                inputFiles.Add(file);
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            if (Path.GetExtension(file) != "") continue;
-                            Log("There was a problem accessing file " + Path.GetFileName(file));
-                            Log("The error says: " + ex.Message);
-                        }
-                    }
-                    if (!inputFiles.Any())
-                    {
-                        Log("Did not find any CON files ... try a different directory");
-                        Log("You can also drag and drop CON files here");
-                        Log("Ready");
-                        btnBegin.Visible = false;
-                        btnRefresh.Visible = true;
-                    }
-                    else
-                    {
-                        Log("Found " + inputFiles.Count + " CON " + (inputFiles.Count > 1 ? "files" : "file"));
-                        Log("Ready to begin");
-                        btnBegin.Visible = true;
-                        btnRefresh.Visible = true;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    Log("There was an error: " + ex.Message);
-                }
-            }
-            else
-            {
-                btnBegin.Visible = false;
-                btnRefresh.Visible = false;
-            }
-            txtFolder.Focus();
-        }
+        }       
         
         public bool loadDTA(uint TitleID)
         {
@@ -367,443 +128,51 @@ namespace Nautilus
                 return false;
             }
         }
-        
-        private bool ProcessFiles()
-        {
-            var counter = 0;
-            var success = 0;
-            internalName = "";
-            SongName = "";
-            SongArtist = "";
-            var internalFolder = "";
-            foreach (var file in inputFiles.Where(File.Exists).TakeWhile(file => !backgroundWorker1.CancellationPending))
-            {
-                try
-                {
-                    if (VariousFunctions.ReadFileType(file) != XboxFileType.STFS) continue;
-                    try
-                    {
-                        counter++;
-                        Parser.ExtractDTA(file);
-                        Parser.ReadDTA(Parser.DTA);
-                        if (Parser.Songs.Count > 1)
-                        {
-                            Log("File " + Path.GetFileName(file) + " is a pack, try dePACKing first, skipping...");
-                            continue;
-                        }
-                        if (!Parser.Songs.Any())
-                        {
-                            Log("There was an error processing the songs.dta file");
-                            continue;
-                        }
-                        var xPackage = new STFSPackage(file);
-                        if (!xPackage.ParseSuccess)
-                        {
-                            Log("Failed to parse '" + Path.GetFileName(file) + "'");
-                            Log("Skipping this file");
-                            continue;
-                        }
-                        if (loadDTA(xPackage.Header.TitleID))
-                        {
-                            Log("Loaded and processed songs.dta file for song #" + counter + " successfully");
-                            Log("Song #" + counter + " is " + SongArtist + " - " + SongName);
-                        }
-                        else
-                        {
-                            xPackage.CloseIO();
-                            return false;
-                        }
-                        var songExtracted = PS3Folder + "temp\\" + Path.GetFileName(file).Replace(" ","") + "_extracted\\";
-                        var origExFolder = songExtracted;
-                        var songFolder = chkMerge.Checked && chkMerge.Enabled ? MergedSongsFolder : AllSongsFolder + Tools.CleanString(SongArtist,false) + " - " + Tools.CleanString(SongName, false) + "\\";
-                        internalFolder = songFolder + CleanString(internalName) + "\\";
-                        var genFolder = internalFolder + "gen\\";
-                        Tools.DeleteFolder(songExtracted,true);
-                        xPackage.ExtractPayload(songExtracted, true, false);
-                        xPackage.CloseIO();
-                        if (!Directory.Exists(genFolder))
-                        {
-                            Directory.CreateDirectory(genFolder);
-                        }
-                        songExtracted += "Root\\songs\\";
-                        var midi = songExtracted + internalName + "\\" + internalName + ".mid";
-                        if (File.Exists(midi))
-                        {
-                            var newMIDI = internalFolder + CleanString(Path.GetFileName(midi));
-                            Tools.DeleteFile(newMIDI);
-                            if (Tools.MoveFile(midi, newMIDI))
-                            {
-                                Log("Extracted MIDI file " + Path.GetFileName(newMIDI) + " successfully");
-                                if (type1.Checked)
-                                {
-                                    MakeEdat("edat1", newMIDI);
-                                }
-                                else if (type2.Checked)
-                                {
-                                    MakeEdat("edat2", newMIDI);
-                                }
-                                else
-                                {
-                                    MakeEdat("edat3", newMIDI);
-                                }
-                            }
-                            else
-                            {
-                                Log("There was a problem extracting the MIDI file");
-                            }
-                        }
-                        else
-                        {
-                            Log("WARNING: Could not find MIDI file");
-                        }
-                        var dtaOut = songExtracted + "songs.dta";
-                        if (File.Exists(dtaOut))
-                        {
-                            try
-                            {
-                                var newDTA = songFolder + "songs.dta";
-                                var sr = new StreamReader(dtaOut);
-                                var sw = new StreamWriter(newDTA, chkMerge.Checked && chkMerge.Enabled);
-                                var done = false;
-                                while (sr.Peek() > 0)
-                                {
-                                    var line = sr.ReadLine();
-                                    if (line.Trim() == "(" && !done)
-                                    {
-                                        sw.WriteLine(line);
-                                        line = "   '" + CleanString(sr.ReadLine()) + "'"; //clean shortname
-                                        done = true;
-                                    }
-                                    if (line.Contains("rating") && line.Contains("4"))
-                                    {
-                                        line = line.Replace("4", "2"); //change Not Rated to Supervision Recommended as needed
-                                    }
-                                    else if (line.Contains("songs/"))
-                                    {
-                                        //PS3 is case sensitive, files below are changed, need to reflect here
-                                        //this also removes unsupported characters that create conflict
-                                        line = line.Replace(Parser.Songs[0].InternalName, CleanString(Parser.Songs[0].InternalName)).ToLowerInvariant();
-                                    }
-                                    else if (line.Contains("song_id") && chkSongID.Checked)
-                                    {
-                                        if (!Parser.IsNumericID(line) || ((Parser.GetSongID(line).StartsWith("1000") && Parser.GetSongID(line).Length == 10))) //only if not already a numeric ID or it has the default 1000 MAGMA C3 Author ID
-                                        {
-                                            var origID = Parser.GetSongID(line);
-                                            line = ";ORIG_ID=" + origID;
-                                            sw.WriteLine(line);
-                                            var corrector = new SongIDCorrector();
-                                            line = "   ('song_id' " + corrector.ShortnameToSongID(Parser.Songs[0].ShortName) + ")";
-                                        }
-                                    }
-                                    if (line.Trim() != "")
-                                    {
-                                        sw.WriteLine(line);
-                                    }
-                                }
-                                sr.Dispose();
-                                sw.Dispose();
-                                Log("Extracted and modified songs.dta file successfully");
-                            }
-                            catch (Exception ex)
-                            {
-                                Log("WARNING: There was an error extracting and modifying the songs.dta file");
-                                Log("Error says: " + ex.Message);
-                            }
-                        }
-                        else
-                        {
-                            Log("WARNING: Could not find a songs.dta file");
-                        }
-                        var png = songExtracted + internalName + "\\gen\\" + internalName + "_keep.png_xbox";
-                        if (File.Exists(png))
-                        {
-                            var newPNG = genFolder + CleanString(Path.GetFileName(png));
-                            Tools.DeleteFile(newPNG);
-                            if (Tools.MoveFile(png, newPNG))
-                            {
-                                Log("Extracted album art file " + Path.GetFileName(newPNG) + " successfully");
-                                Log(Tools.ConvertXboxtoPS3(newPNG, newPNG, true)
-                                    ? "Converted album art from png_xbox to png_ps3 successfully"
-                                    : "There was a problem converting the album art to png_ps3 format");
-                            }
-                            else
-                            {
-                                Log("There was a problem extracting the album art file");
-                            }
-                        }
-                        else
-                        {
-                            Log("WARNING: Could not find album art file");
-                        }
-                        var mogg = songExtracted + internalName + "\\" + internalName + ".mogg";
-                        if (File.Exists(mogg))
-                        {
-                            var newMogg = internalFolder + CleanString(Path.GetFileName(mogg));
-                            Tools.DeleteFile(newMogg);
-                            if (Tools.MoveFile(mogg, newMogg))
-                            {
-                                Log("Extracted mogg file " + Path.GetFileName(newMogg) + " successfully");
-                                EncryptMogg(newMogg);
-                            }
-                            else
-                            {
-                                Log("There was a problem extracting the mogg file");
-                            }
-                        }
-                        else
-                        {
-                            Log("WARNING: Could not find mogg file");
-                        }
-                        var milo = songExtracted + internalName + "\\gen\\" + internalName + ".milo_xbox";
-                        if (File.Exists(milo))
-                        {
-                            var newMILO = genFolder + CleanString(Path.GetFileNameWithoutExtension(milo)) + ".milo_ps3";
-                            Tools.DeleteFile(newMILO);
-                            if (Tools.MoveFile(milo, newMILO))
-                            {
-                                Log("Extracted milo file " + Path.GetFileName(newMILO) + " successfully");
-                            }
-                            else
-                            {
-                                Log("There was a problem extracting the milo file");
-                            }
-                        }
-                        else
-                        {
-                            Log("WARNING: Could not find milo file");
-                        }
-                        Tools.DeleteFolder(PS3Folder + "temp\\", true);
-                        success++;
-                        //in case of stragglers
-                        Tools.DeleteFile(internalFolder + "c.exe");
-                        if (!chkRAR.Checked || (chkMerge.Checked && chkMerge.Enabled) || backgroundWorker1.CancellationPending) continue;
-                        var archive = Path.GetFileName(file);
-                        archive = archive.Replace(" ", "").Replace("-", "_").Replace("\\","").Replace("'", "").Replace(",", "").Replace("_rb3con","");
-                        archive = Tools.CleanString(archive, false);
-                        archive = txtFolder.Text + "\\" + archive + "_ps3.rar";
-                        var arg = "a -m5 -r -ep1 \"" + archive + "\" \"" + songFolder + "\"";
-                        Log("Creating RAR archive");
-                        //in case of stragglers
-                        Tools.DeleteFile(internalFolder + "c.exe");
-                        Log(Tools.CreateRAR(rar, archive, arg) ? "Created RAR archive successfully" : "RAR archive creation failed");
-                    }
-                    catch (Exception ex)
-                    {
-                        //in case of stragglers
-                        Tools.DeleteFile(internalFolder + "c.exe");
-                        Log("There was an error: " + ex.Message);
-                        Log("Attempting to continue with the next file");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    //in case of stragglers
-                    Tools.DeleteFile(internalFolder + "c.exe");
-                    Log("There was a problem accessing that file");
-                    Log("The error says: " + ex.Message);
-                }
-            }
-            //sometimes c.exe is left behind, let's make sure to delete them
-            Tools.DeleteFile(internalFolder + "c.exe");
-            Log("Successfully processed " + success + " of " + counter + " files");
-            return true;
-        }
-
-        private static string CleanString(string line)
-        {
-            var bad_chars = new List<string>
-            {
-                "!","@","#","$","%","^","&","*","(",")","<",">","?","//","\\","~","`",",", "'"
-            };
-            line = bad_chars.Aggregate(line, (current, bad) => current.Replace(bad, ""));
-            return line.ToLowerInvariant().Trim();
-        }
-
-        private void btnRefresh_Click(object sender, EventArgs e)
-        {
-            var tFolder = txtFolder.Text;
-            txtFolder.Text = "";
-            txtFolder.Text = tFolder;
-        }
-        
-        private void MakeEdat(string format, string file)
-        {
-            if (!File.Exists(file)) return;
-            Log("Encrypting MIDI file '" + Path.GetFileName(file) + "' to EDAT");
-            var region = regionNTSC.Checked ? "regionNTSC" : "regionPAL";
-            var wait = wait2Seconds.Checked ? "2000" : (wait5Seconds.Checked ? "5000" : "10000");
-            var arg = format + " " + region + " " + wait + " \"" + file + "\"";
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = bin + "nemoedat.exe",
-                Arguments = arg,
-                UseShellExecute = false
-            };
-            var process = Process.Start(startInfo);
-            do
-            {//
-            } while (!process.HasExited);
-            process.Dispose();
-            var edat = file + ".edat";
-            if (File.Exists(edat))
-            {
-                Log("Encrypted MIDI file to EDAT successfully");
-            }
-            else
-            {
-                Log("Failed to encrypt MIDI file " + Path.GetFileName(file) + " ... try again");
-            }
-        }
-        
+                  
         private void HandleDragDrop(object sender, DragEventArgs e)
         {
             MessageBox.Show("This converter is permanently disabled. Use Onyx.", "Deprecated", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-            /*if (picWorking.Visible) return;
-            var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-            if (btnReset.Visible)
-            {
-                btnReset.PerformClick();
-            }
-            if (VariousFunctions.ReadFileType(files[0]) == XboxFileType.STFS)
-            {
-                txtFolder.Text = Path.GetDirectoryName(files[0]);
-                Tools.CurrentFolder = txtFolder.Text;
-            }
-            else switch (Path.GetExtension(files[0]).ToLowerInvariant())
-            {
-                case ".mogg":
-                    if (MessageBox.Show("Do you want to encrypt mogg file '" + Path.GetFileName(files[0]) + "'?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                    {
-                        EncryptMogg(files[0]);
-                    }
-                    break;
-                case ".mid":
-                    if (MessageBox.Show("Do you want to encrypt MIDI file '" + Path.GetFileName(files[0]) + "'?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
-                    {
-                        EncryptMIDI(files[0]);
-                    }
-                    break;
-                case ".pkg":
-                    var pkgFiles = new List<string>();
-                    foreach (var file in files.Where(pkg => Path.GetExtension(pkg) == ".pkg"))
-                    {
-                        pkgFiles.Add(file);
-                    }
-                    ExtractPKGFiles(pkgFiles, Path.GetDirectoryName(files[0]));
-                    break;
-                default:
-                    MessageBox.Show("That's not a valid file to drop here", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    break;
-            }*/
         }
         
         private void helpToolStripMenuItem1_Click(object sender, EventArgs e)
         {
             MessageBox.Show("This converter is permanently disabled. Use Onyx.", "Deprecated", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-            /*var message = Tools.ReadHelpFile("ps3");
-            var help = new HelpForm(Text + " - Help", message);
-            help.ShowDialog();*/
         }
 
         private void exportLogFileToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Tools.ExportLog(Text, lstLog.Items);
         }
-        
-        private void btnReset_Click(object sender, EventArgs e)
-        {
-            Log("Resetting...");
-            inputFiles.Clear();
-            btnReset.Visible = false;
-            btnBegin.Visible = true;
-            btnBegin.Enabled = true;
-            EnableDisable(true);
-            SongName = "";
-            SongArtist = "";
-            internalName = "";
-            btnRefresh.PerformClick();
-        }
 
         private void EnableDisable(bool enabled)
         {
-            btnFolder.Enabled = enabled;
-            btnRefresh.Enabled = enabled;
             picWorking.Visible = !enabled;
+
             menuStrip1.Enabled = enabled;
-            chkRAR.Enabled = enabled;
-            chkMerge.Enabled = enabled;
-            chkSongID.Enabled = enabled;
-            txtFolder.Enabled = enabled;
-            lstLog.Cursor = enabled ? Cursors.Default : Cursors.WaitCursor;
-            Cursor = lstLog.Cursor;
-            btnBegin.Visible = true;
-            btnBegin.Enabled = true;
             btnOnyx.Enabled = enabled;
             picOnyx.Enabled = enabled;
-            if (!enabled)
-            {
-                btnBegin.Text = "Cancel";
-                toolTip1.SetToolTip(btnBegin, "Click here to cancel");
-            }
-            else
-            {
-                btnBegin.Text = "Begin";
-                toolTip1.SetToolTip(btnBegin, "Click here to begin");
-            }
+
+            lstLog.Cursor = enabled
+                ? Cursors.Default
+                : Cursors.WaitCursor;
+
+            Cursor = enabled
+                ? Cursors.Default
+                : Cursors.WaitCursor;
         }
-                
-        private void btnBegin_Click(object sender, EventArgs e)
-        {       
-            if (btnBegin.Text == "Cancel")
-            {
-                backgroundWorker1.CancelAsync();
-                backgroundWorker2.CancelAsync();
-                backgroundWorker3.CancelAsync();
-                Log("User cancelled process...stopping as soon as possible");
-                btnBegin.Enabled = false;
-                return;
-            }
-            startTime = DateTime.Now;
-            EnableDisable(false);
-            Tools.CurrentFolder = txtFolder.Text;
-            try
-            {
-                var files = Directory.GetFiles(txtFolder.Text);
-                if (files.Count() != 0)
-                {
-                    btnBegin.Text = "Cancel";
-                    toolTip1.SetToolTip(btnBegin, "Click to cancel process");
-                    backgroundWorker1.RunWorkerAsync();
-                }
-                else
-                {
-                    Log("No files found ... there's nothing to do");
-                    EnableDisable(true);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log("Error retrieving files to process");
-                Log("The error says:" + ex.Message);
-                EnableDisable(true);
-            }
-        }
-        
+
         private void HandleDragEnter(object sender, DragEventArgs e)
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
                 e.Effect = DragDropEffects.All;
         }
-        
+
         private void PS3Prep_Resize(object sender, EventArgs e)
         {
-            btnRefresh.Left = txtFolder.Left + txtFolder.Width - btnRefresh.Width;
-            btnBegin.Left = txtFolder.Left + txtFolder.Width - btnBegin.Width;
-            picWorking.Left = (Width / 2) - (picWorking.Width / 2);
+            picWorking.Left =
+                (ClientSize.Width - picWorking.Width) / 2;
         }
-        
+
         private void PS3Prep_Shown(object sender, EventArgs e)
         {            
             Log("Welcome to " + Text);
@@ -812,46 +181,8 @@ namespace Nautilus
             Log("The tool suite Onyx Music Game Toolkit does a significantly much better job at creating PS3 customs and it is");
             Log("highly recommended that you use that tool instead");
             Log("Click the Onyx button to visit the Onyx Music Game Toolkit Github repository");
-            Log("");
-            Log("Drag and drop the CON / LIVE file(s) to be converted here");
-            Log("Or click 'Change Input Folder' to select the files");
-            Log("Ready to begin");
-            txtFolder.Text = CONFolder;            
-        }
-
-        private void backgroundWorker1_RunWorkerCompleted(object sender, System.ComponentModel.RunWorkerCompletedEventArgs e)
-        {
-            Log("Done!");
-            endTime = DateTime.Now;
-            var timeDiff = endTime - startTime;
-            Log("Process took " + timeDiff.Minutes + (timeDiff.Minutes == 1 ? " minute" : " minutes") + " and " + (timeDiff.Minutes == 0 && timeDiff.Seconds == 0 ? "1 second" : timeDiff.Seconds + " seconds"));
-            Log("Click 'Reset' to start again or just close me down");
-            //clear up any leftover png_xbox files
-            var xbox_files = Directory.GetFiles(txtFolder.Text, "*.png_xbox", SearchOption.AllDirectories);
-            foreach (var xbox_file in xbox_files)
-            {
-                Tools.DeleteFile(xbox_file);
-            }
-            picWorking.Visible = false;
-            btnReset.Visible = true;
-            btnReset.Enabled = true;
-            lstLog.Cursor = Cursors.Default;
-            Cursor = lstLog.Cursor;
-            toolTip1.SetToolTip(btnBegin, "Click to begin");
-            btnBegin.Text = "&Begin";
-        }
-
-        private void backgroundWorker1_DoWork(object sender, System.ComponentModel.DoWorkEventArgs e)
-        {
-            isLinosSpecial = false;
-            if (ProcessFiles()) return;
-            Log("There was an error processing the files ... stopping here");
-        }
-
-        private void chkMerge_CheckedChanged(object sender, EventArgs e)
-        {
-            chkRAR.Enabled = !chkMerge.Checked || !chkMerge.Enabled;
-        }
+            Log("");          
+        }  
 
         private void mergeSongsToolStrip_Click(object sender, EventArgs e)
         {
@@ -910,7 +241,17 @@ namespace Nautilus
                     Tools.DeleteFolder(song, true);
                 }
                 Log(counter == 0 ? "No songs merged" : "Merged " + counter + " " + (counter > 1 ? "songs" : "song") + " successfully");
-                if (!chkSongID.Checked) return;
+                if (counter == 0)
+                    return;
+
+                if (MessageBox.Show(
+                    "Would you also like to correct the song IDs in the merged DTA?",
+                    Text,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) != DialogResult.Yes)
+                {
+                    return;
+                }
                 Log("A total of " + counter + " song IDs were merged into the existing DTA file");
                 Log("Beginning batch replacing of song IDs with unique numeric values");
                 doIDReplace(MergeDTA, true);
@@ -961,147 +302,12 @@ namespace Nautilus
         {
             if (!picWorking.Visible)
             {
-                SaveConfig();
                 return;
             }
             MessageBox.Show("Please wait until the current process finishes", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
             e.Cancel = true;
-        }
+        }  
 
-        private void type1defaultToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            type1.Checked = true;
-            type2.Checked = false;
-            type3.Checked = false;
-        }
-
-        private void type2_Click(object sender, EventArgs e)
-        {
-            type1.Checked = false;
-            type2.Checked = true;
-            type3.Checked = false;
-        }
-
-        private void wait2Seconds_Click(object sender, EventArgs e)
-        {
-            wait2Seconds.Checked = true;
-            wait5Seconds.Checked = false;
-            wait10Seconds.Checked = false;
-        }
-
-        private void wait5Seconds_Click(object sender, EventArgs e)
-        {
-            wait2Seconds.Checked = false;
-            wait5Seconds.Checked = true;
-            wait10Seconds.Checked = false;
-        }
-
-        private void wait10Seconds_Click(object sender, EventArgs e)
-        {
-            wait2Seconds.Checked = false;
-            wait5Seconds.Checked = false;
-            wait10Seconds.Checked = true;
-        }
-
-        private void encryptReplacementMogg_Click(object sender, EventArgs e)
-        {
-            var ofd = new OpenFileDialog
-            {
-                Filter = "MOGG Audio File (*.mogg)|*.mogg",
-                InitialDirectory = Environment.CurrentDirectory,
-                Title = "Select MOGG file to encrypt",
-                Multiselect = false
-            };
-            if (ofd.ShowDialog() != DialogResult.OK)
-            {
-                return;
-            }
-            EncryptMogg(ofd.FileName);
-        }
-
-        private void EncryptMogg(string mogg)
-        {
-            CryptVersion version;
-            using (var fs = File.OpenRead(mogg))
-            {
-                using (var br = new BinaryReader(fs))
-                {
-                    version = (CryptVersion)br.ReadInt32();
-                }
-            }
-            //byte[] bytes = null;
-            var mData = File.ReadAllBytes(mogg);
-            if (version != CryptVersion.x0A)
-            {
-                Log("Mogg file '" + Path.GetFileName(mogg) + "' is already encrypted");
-                return;
-            }
-            if (nautilus3.EncM(File.ReadAllBytes(mogg), mogg))
-            {
-                Log("Mogg file '" + Path.GetFileName(mogg) + "' was encrypted successfully");
-            }
-            else
-            {
-                Log("Failed to encrypt mogg file '" + Path.GetFileName(mogg) + "'");
-            }
-        }
-
-        private void encryptReplacementMIDI_Click(object sender, EventArgs e)
-        {
-            var ofd = new OpenFileDialog
-            {
-                Filter = "MIDI File (*.mid)|*.mid",
-                InitialDirectory = Environment.CurrentDirectory,
-                Title = "Select MIDI file(s) to encrypt",
-                Multiselect = true
-            };
-            if (ofd.ShowDialog() != DialogResult.OK) return;
-            foreach (var file in ofd.FileNames)
-            {
-                EncryptMIDI(file, false);
-            }
-        }
-
-        private void EncryptMIDI(string file, bool message = true)
-        {
-            //need to make sure file path is lowercase for PS3
-            var temp = Path.GetDirectoryName(file) + "\\" + Path.GetFileNameWithoutExtension(file) +"_temp.mid";
-            Tools.DeleteFile(temp);
-            Tools.MoveFile(file, temp);
-            var midi = Path.GetDirectoryName(file) + "\\" + Path.GetFileName(file).ToLowerInvariant().Replace(" ", "").Replace("-", "").Replace("'", "").Replace("(", "").Replace(")", "");
-            Tools.DeleteFile(midi);
-            Tools.MoveFile(temp, midi);
-            if (type1.Checked)
-            {
-                MakeEdat("edat1", midi);
-            }
-            else if (type2.Checked)
-            {
-                MakeEdat("edat2", midi);
-            }
-            else
-            {
-                MakeEdat("edat3", midi);
-            }
-            var edat = midi + ".edat";
-            if (File.Exists(edat))
-            {
-                if (message)
-                {
-                    MessageBox.Show("Encrypted MIDI to EDAT successfully\nNew file can be found at:\n" + edat, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
-                Log("Encrypted MIDI '" + Path.GetFileName(file) + "' to EDAT '" + Path.GetFileName(edat) + "' successfully");
-            }
-            else
-            {
-                if (message)
-                {
-                    MessageBox.Show("Failed to encrypt MIDI file '" + Path.GetFileName(file) + "'", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-                Log("Failed to encrypt MIDI file '" + Path.GetFileName(file) + "'");
-            }
-        }
-        
         private void batchChangeIDsToNumeric_Click(object sender, EventArgs e)
         {            
             var ofd = new OpenFileDialog
@@ -1178,25 +384,6 @@ namespace Nautilus
                 return true;
             }
         }      
-
-        private void regionNTSC_Click(object sender, EventArgs e)
-        {
-            regionNTSC.Checked = true;
-            regionPAL.Checked = false;
-        }
-
-        private void regionPAL_Click(object sender, EventArgs e)
-        {
-            regionNTSC.Checked = false;
-            regionPAL.Checked = true;
-        }
-
-        private void type3_Click(object sender, EventArgs e)
-        {
-            type1.Checked = false;
-            type2.Checked = false;
-            type3.Checked = true;
-        }
 
         private void AddAudioToMixer(string audioFile, int audioChannels)
         {
@@ -1353,7 +540,7 @@ namespace Nautilus
             }
             var mogg = folderPath + "\\" + internalName + ".mogg";
             Tools.DeleteFile(mogg);
-            if (backgroundWorker1.CancellationPending || backgroundWorker2.CancellationPending)
+            if (backgroundWorker2.CancellationPending)
             {
                 xCON.CloseIO();
                 return false;
@@ -1398,7 +585,7 @@ namespace Nautilus
                 }
                 midi = folderPath + "\\" + internalName + ".mid";
                 Tools.DeleteFile(midi);
-                if (backgroundWorker1.CancellationPending || backgroundWorker2.CancellationPending)
+                if (backgroundWorker2.CancellationPending)
                 {
                     xCON.CloseIO();
                     return false;
@@ -2361,12 +1548,7 @@ namespace Nautilus
 
         private void doOnyxMessage()
         {
-            var result = MessageBox.Show(Text + " is now deprecated and is only left as part of Nautilus for legacy purposes\nThe tool suite Onyx Music Game Toolkit does a significantly much better job at creating PS3 customs and it is highly recommended that you use that tool\nClick OK to visit the Onyx Music Game Toolkit Github repository\nClick Cancel to continue with " + Text, Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Exclamation);
-            if (result == DialogResult.OK)
-            {
-                Process.Start("https://github.com/mtolly/onyxite-customs/releases");
-                Environment.Exit(0);
-            }
+            Process.Start("https://github.com/mtolly/onyxite-customs/releases");
         }
 
         private void btnOnyx_Click(object sender, EventArgs e)

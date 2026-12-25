@@ -1623,7 +1623,7 @@
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.BackColor = System.Drawing.Color.LightBlue;
             this.BackgroundImageLayout = System.Windows.Forms.ImageLayout.Stretch;
-            this.ClientSize = new System.Drawing.Size(714, 443);
+            this.ClientSize = new System.Drawing.Size(714, 441);
             this.ContextMenuStrip = this.contextMenuStrip2;
             this.Controls.Add(this.btnUltraStarConverter);
             this.Controls.Add(this.btnCDG);

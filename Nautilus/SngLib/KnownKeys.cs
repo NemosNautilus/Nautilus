@@ -67,8 +67,8 @@ namespace Nautilus.Sng
             ( "preview_start_time",   IniValueType.Integer ),
             ( "preview_end_time",     IniValueType.Integer ),
             ( "preview",              IniValueType.IntegerPair ),
-            ( "video_start_time",     IniValueType.Integer ),
-            ( "video_end_time",       IniValueType.Integer ),
+            ( "video_start_time", IniValueType.String ),
+            ( "video_end_time", IniValueType.String ),
 
             ( "playlist_track",       IniValueType.Integer ),
             ( "album_track",          IniValueType.Integer ),

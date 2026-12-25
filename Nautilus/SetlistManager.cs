@@ -224,57 +224,61 @@ namespace Nautilus
 
         private async void HandleDragDrop(object sender, DragEventArgs e)
         {
-            if (isLocked) return;
-            var files = (string[])e.Data.GetData(DataFormats.FileDrop);
-            var isFolder = File.GetAttributes(files[0]).HasFlag(FileAttributes.Directory);
-            if (isFolder)
+            try
             {
-                var result = MessageBox.Show("You've drag/dropped a folder, do you want me to recursively search for all .dta, .songdta_ps4 and .ini files inside this folder and its subfolders and load them into your .setlist?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (result != DialogResult.Yes) return;
-
-                var DTAs = Directory.GetFiles(files[0], "*.dta", SearchOption.AllDirectories);
-                var INIs = Directory.GetFiles(files[0], "*.ini", SearchOption.AllDirectories);
-                var PS4s = Directory.GetFiles(files[0], "*.songdta_ps4", SearchOption.AllDirectories);
-                if (btnNew.Enabled)
+                if (isLocked) return;
+                var files = (string[])e.Data.GetData(DataFormats.FileDrop);
+                var isFolder = File.GetAttributes(files[0]).HasFlag(FileAttributes.Directory);
+                if (isFolder)
                 {
-                    var counter = 0;
-                    foreach (var dta in DTAs)
+                    var result = MessageBox.Show("You've drag/dropped a folder, do you want me to recursively search for all .dta, .songdta_ps4 and .ini files inside this folder and its subfolders and load them into your .setlist?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (result != DialogResult.Yes) return;
+
+                    var DTAs = Directory.GetFiles(files[0], "*.dta", SearchOption.AllDirectories);
+                    var INIs = Directory.GetFiles(files[0], "*.ini", SearchOption.AllDirectories);
+                    var PS4s = Directory.GetFiles(files[0], "*.songdta_ps4", SearchOption.AllDirectories);
+                    if (btnNew.Enabled)
                     {
-                        if (dta.EndsWith(".mogg.dta")) continue;//skip these PS4 specific DTA files that only have mogg values
-                        if (PrepForNewSong() && Parser.ReadDTA((File.ReadAllBytes(dta))))
+                        var counter = 0;
+                        foreach (var dta in DTAs)
                         {
-                            FinalizeImport(Parser.Songs, silentMode.Checked || DTAs.Count() > 1);
-                            counter++;
+                            if (dta.EndsWith(".mogg.dta")) continue;//skip these PS4 specific DTA files that only have mogg values
+                            if (PrepForNewSong() && Parser.ReadDTA((File.ReadAllBytes(dta))))
+                            {
+                                FinalizeImport(Parser.Songs, silentMode.Checked || DTAs.Count() > 1);
+                                counter++;
+                            }
                         }
-                    }
-                    foreach (var ini in INIs)
-                    {
-                        if (PrepForNewSong() && Parser.ReadINIFile(ini))
+                        foreach (var ini in INIs)
                         {
-                            FinalizeImport(Parser.Songs, silentMode.Checked || INIs.Count() > 1);
-                            counter++;
+                            if (PrepForNewSong() && Parser.ReadINIFile(ini))
+                            {
+                                FinalizeImport(Parser.Songs, silentMode.Checked || INIs.Count() > 1);
+                                counter++;
+                            }
                         }
+                        foreach (var ps4 in PS4s)
+                        {
+                            if (PrepForNewSong() && ImportPS4DTA(ps4))
+                            {
+                                FinalizeImport(Parser.Songs, silentMode.Checked || PS4s.Count() > 1);
+                                counter++;
+                            }
+                        }
+                        MessageBox.Show("Imported songs from " + counter + " input files", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
-                    foreach (var ps4 in PS4s)
+                    else
                     {
-                        if (PrepForNewSong() && ImportPS4DTA(ps4))
-                        {                            
-                            FinalizeImport(Parser.Songs, silentMode.Checked || PS4s.Count() > 1);
-                            counter++;
-                        }
+                        MessageBox.Show("You must load an existing Setlist or create a blank Setlist before you can use the Autofill feature", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                        return;
                     }
-                    MessageBox.Show("Imported songs from " + counter + " input files", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else
                 {
-                    MessageBox.Show("You must load an existing Setlist or create a blank Setlist before you can use the Autofill feature", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    return;
+                    await ValidateFile(files, true).ConfigureAwait(true);
                 }
             }
-            else
-            {
-                await ValidateFile(files, true);
-            }
+            catch { }
         }
 
         private bool ImportPS4DTA(string ps4)
@@ -333,7 +337,7 @@ namespace Nautilus
             {
                 if (btnNew.Enabled)
                 {
-                    if (PrepForNewSong() && Parser.ReadINIFile(await ExtractYargSongIni(yargSongFile)))
+                    if (PrepForNewSong() && Parser.ReadINIFile(await ExtractYargSongIni(yargSongFile).ConfigureAwait(true)))
                     {
                         importPath = yargSongFile;
                         FinalizeImport(Parser.Songs, silentMode.Checked || files.Count > 1);
@@ -351,7 +355,7 @@ namespace Nautilus
             {
                 if (btnNew.Enabled)
                 {
-                    if (PrepForNewSong() && Parser.ReadINIFile(await ExtractSNGIni(sngFile)))
+                    if (PrepForNewSong() && Parser.ReadINIFile(await ExtractSNGIni(sngFile).ConfigureAwait(true)))
                     {
                         importPath = sngFile;
                         FinalizeImport(Parser.Songs, silentMode.Checked || files.Count > 1);
@@ -525,7 +529,7 @@ namespace Nautilus
                     break;
                 case ".config":
                     ActiveCacheFile = "";
-                    await LoadOptions(files[0]);
+                    await LoadOptions(files[0]).ConfigureAwait(true);
                     break;
                 case ".dta":
                     if (btnNew.Enabled)
@@ -1280,10 +1284,14 @@ namespace Nautilus
 
         private async void SetlistManager_Shown(object sender, EventArgs e)
         {
-            Application.DoEvents();
-            await LoadOptions();
-            doUpdateGameMode();
-            ResizeColumns();
+            try
+            {
+                Application.DoEvents();
+                await LoadOptions().ConfigureAwait(true);
+                doUpdateGameMode();
+                ResizeColumns();
+            }
+            catch { }
         }
         
         private void exitToolStripMenuItem_Click(object sender, EventArgs e)
@@ -1498,7 +1506,7 @@ namespace Nautilus
                     {
                         return;
                     }
-                    await ValidateFile(new[]{arguments});
+                    await ValidateFile(new[]{arguments}).ConfigureAwait(true);
                 }
                 else
                 {
@@ -1521,32 +1529,36 @@ namespace Nautilus
 
         private async void importRB3SongCacheToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            if (isLocked)
+            try
             {
-                DoUnlockWarning();
-                return;
-            }
-            if (unSaved)
-            {
-                if (MessageBox.Show("You have unsaved changes to your Setlist\nAre you sure you want to lose those changes?\n\nClick NO to cancel and return to the program",
-                        AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                if (isLocked)
                 {
+                    DoUnlockWarning();
                     return;
                 }
-            }
+                if (unSaved)
+                {
+                    if (MessageBox.Show("You have unsaved changes to your Setlist\nAre you sure you want to lose those changes?\n\nClick NO to cancel and return to the program",
+                            AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    {
+                        return;
+                    }
+                }
 
-            var ofd = new OpenFileDialog
+                var ofd = new OpenFileDialog
                 {
                     InitialDirectory = setlist_folder,
                     Title = "Select Xbox 360 or Wii RB3 song cache file",
                     Multiselect = false
                 };
-            ofd.ShowDialog();
+                ofd.ShowDialog();
 
-            if (ofd.FileName != "")
-            {
-                await ValidateFile(new[]{ofd.FileName});
+                if (ofd.FileName != "")
+                {
+                    await ValidateFile(new[] { ofd.FileName }).ConfigureAwait(true);
+                }
             }
+            catch { }
         }
 
         private string GetFileToLoad(string type = "Setlist")
@@ -1593,7 +1605,7 @@ namespace Nautilus
             var outFolder = Application.StartupPath + "\\setlist\\yargsong";
             Tools.DeleteFolder(outFolder, true);
             Directory.CreateDirectory(outFolder);
-            var success = await Tools.DecryptExtractYARGSONG(file, outFolder);
+            var success = await Tools.DecryptExtractYARGSONG(file, outFolder).ConfigureAwait(true);
             if (!success)
             {
                 MessageBox.Show("Failed to process that YARGSONG file, can't add to setlist", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
@@ -1611,7 +1623,7 @@ namespace Nautilus
             Tools.DeleteFolder(outFolder, true);
             Directory.CreateDirectory(outFolder);
 
-            await Tools.ExtractSNG(file, outFolder);
+            await Tools.ExtractSNG(file, outFolder).ConfigureAwait(true);
             if (!Directory.Exists(outFolder) || Directory.GetFiles(outFolder, "*.ini", SearchOption.AllDirectories).Count() == 0)
             {
                 MessageBox.Show("Failed to process that input file, can't add to setlist", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);                
@@ -3937,29 +3949,33 @@ namespace Nautilus
 
         private async void importBlitzSongCacheToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            if (isLocked)
+            try
             {
-                DoUnlockWarning();
-                return;
-            }
-            if (unSaved)
-            {
-                if (MessageBox.Show("You have unsaved changes to your Setlist\nAre you sure you want to lose those changes?\n\nClick NO to cancel and return to the program",
-                        AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                if (isLocked)
                 {
+                    DoUnlockWarning();
                     return;
                 }
+                if (unSaved)
+                {
+                    if (MessageBox.Show("You have unsaved changes to your Setlist\nAre you sure you want to lose those changes?\n\nClick NO to cancel and return to the program",
+                            AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    {
+                        return;
+                    }
+                }
+                var ofd = new OpenFileDialog
+                {
+                    InitialDirectory = setlist_folder,
+                    Title = "Select Xbox 360 RB Blitz song cache file",
+                    Multiselect = false
+                };
+                ofd.ShowDialog();
+                if (string.IsNullOrWhiteSpace(ofd.FileName)) return;
+                doBlitzImport = true;
+                await ValidateFile(new[] { ofd.FileName }).ConfigureAwait(true);
             }
-            var ofd = new OpenFileDialog
-            {
-                InitialDirectory = setlist_folder,
-                Title = "Select Xbox 360 RB Blitz song cache file",
-                Multiselect = false
-            };
-            ofd.ShowDialog();
-            if (string.IsNullOrWhiteSpace(ofd.FileName)) return;
-            doBlitzImport = true;
-            await ValidateFile(new[]{ofd.FileName});
+            catch { }            
         }
 
         private void lockToolStrip_Click(object sender, EventArgs e)
@@ -4023,14 +4039,22 @@ namespace Nautilus
 
         private async void rB3ToolStrip_Click(object sender, EventArgs e)
         {
-            doBlitzImport = false;
-            await CreateBlankSetlist("Xbox 360", "rb3");
+            try
+            {
+                doBlitzImport = false;
+                await CreateBlankSetlist("Xbox 360", "rb3").ConfigureAwait(true);
+            }
+            catch { }
         }
 
         private async void blitzToolStrip_Click(object sender, EventArgs e)
         {
-            doBlitzImport = true;
-            await CreateBlankSetlist("Xbox 360", "blitz");
+            try
+            {
+                doBlitzImport = true;
+                await CreateBlankSetlist("Xbox 360", "blitz").ConfigureAwait(true);
+            }
+            catch { }
         }
 
         private async Task CreateBlankSetlist(string console, string cache)
@@ -4049,20 +4073,28 @@ namespace Nautilus
             sw.WriteLine("PackageCount=" + 0);
             sw.WriteLine("CacheFormat=" + (doBlitzImport ? "Blitz_5" : cache + "_5"));
             sw.Dispose();
-            await ValidateFile(new[] { file });
+            await ValidateFile(new[] { file }).ConfigureAwait(true);
             SaveOptions();
         }
 
         private async void rB3PS3_Click(object sender, EventArgs e)
         {
-            doBlitzImport = false;
-            await CreateBlankSetlist("PS3", "rb3");
+            try
+            {
+                doBlitzImport = false;
+                await CreateBlankSetlist("PS3", "rb3").ConfigureAwait(true);
+            }
+            catch { }
         }
 
         private async void rB3Wii_Click(object sender, EventArgs e)
         {
-            doBlitzImport = false;
-            await CreateBlankSetlist("Wii", "rb3");
+            try
+            {
+                doBlitzImport = false;
+                await CreateBlankSetlist("Wii", "rb3").ConfigureAwait(true);
+            }
+            catch { }
         }
 
         private void scanPS3ToCreateSetlistToolStripMenuItem_Click(object sender, EventArgs e)
@@ -4330,14 +4362,22 @@ namespace Nautilus
 
         private async void rB4XOne_Click(object sender, EventArgs e)
         {
-            doBlitzImport = false;
-            await CreateBlankSetlist("Xbox One", "rbfour");
+            try
+            {
+                doBlitzImport = false;
+                await CreateBlankSetlist("Xbox One", "rbfour").ConfigureAwait(true);
+            }
+            catch { }
         }
 
         private async void rB4PS4_Click(object sender, EventArgs e)
         {
-            doBlitzImport = false;
-            await CreateBlankSetlist("PS4", "rbfour");
+            try
+            {
+                doBlitzImport = false;
+                await CreateBlankSetlist("PS4", "rbfour").ConfigureAwait(true);
+            }
+            catch { }
         }
 
         private void deleteSelectedToolStrip_Click(object sender, EventArgs e)
@@ -4849,8 +4889,12 @@ namespace Nautilus
 
         private async void blitzPS3_Click(object sender, EventArgs e)
         {
-            doBlitzImport = true;
-            await CreateBlankSetlist("PS3", "blitz");
+            try
+            {
+                doBlitzImport = true;
+                await CreateBlankSetlist("PS3", "blitz").ConfigureAwait(true);
+            }
+            catch { }
         }
         
         private void radioArtist_CheckedChanged(object sender, EventArgs e)
@@ -5270,14 +5314,22 @@ namespace Nautilus
 
         private async void yARGToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            doBlitzImport = false;
-            await CreateBlankSetlist("YARG", "yarg");
+            try
+            {
+                doBlitzImport = false;
+                await CreateBlankSetlist("YARG", "yarg").ConfigureAwait(true);
+            }
+            catch { }
         }
 
         private async void cloneHeroToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            doBlitzImport = false;
-            await CreateBlankSetlist("Clone Hero", "clonehero");
+            try
+            {
+                doBlitzImport = false;
+                await CreateBlankSetlist("Clone Hero", "clonehero").ConfigureAwait(true);
+            }
+            catch { }
         }
 
         private void addTBRBOndiscSongsToolStripMenuItem_Click(object sender, EventArgs e)
@@ -5421,11 +5473,11 @@ namespace Nautilus
 
                 using (HttpClient client = new HttpClient { Timeout = TimeSpan.FromSeconds(3) }) // Set timeout
                 {
-                    var response = await client.GetAsync(apiUrl);
+                    var response = await client.GetAsync(apiUrl).ConfigureAwait(true);
 
                     if (response.IsSuccessStatusCode)
                     {
-                        var json = await response.Content.ReadAsStringAsync();
+                        var json = await response.Content.ReadAsStringAsync().ConfigureAwait(true);
                         LyricsData = JsonConvert.DeserializeObject<LyricsResponse>(json);
                         picLyrics.Visible = LyricsData != null;
                         return;

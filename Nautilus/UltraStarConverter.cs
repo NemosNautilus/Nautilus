@@ -454,53 +454,109 @@ namespace Nautilus
         }
 
         private void WriteTXTFile(string path, string midiPath, bool isMidi)
-        {            
+        {
             double ultraStarBpm = Math.Round(MIDITools.AverageBPM() * 4.0, 3);
             double beatMs = 15000.0 / ultraStarBpm;
 
             var ext = isMidi ? ".ogg" : (radioMP3.Checked ? ".mp3" : (radioWAV.Checked ? ".wav" : ".ogg"));
             var utf8NoBom = new UTF8Encoding(false);
 
-            var phrases = new List<UltraStarPhrase>();
+            var vocalParts = new List<List<UltraStarPhrase>>();
 
-            foreach (var phraseMarker in MIDITools.PhrasesVocals.Phrases)
+            // Collect the phrases, notes and lyrics for an individual vocal part.
+            List<UltraStarPhrase> CollectVocalPart(int part)
             {
-                var phrase = new UltraStarPhrase
+                var phrases = new List<UltraStarPhrase>();
+
+                var phraseMarkers = part == 1 ? MIDITools.PhrasesHarm1.Phrases :
+                                    part == 2 ? MIDITools.PhrasesHarm2.Phrases :
+                                    part == 3 ? MIDITools.PhrasesHarm3.Phrases :
+                                                MIDITools.PhrasesVocals.Phrases;
+
+                var chartedNotes = part == 1 ? MIDITools.MIDI_Chart.Harm1.ChartedNotes :
+                                   part == 2 ? MIDITools.MIDI_Chart.Harm2.ChartedNotes :
+                                   part == 3 ? MIDITools.MIDI_Chart.Harm3.ChartedNotes :
+                                               MIDITools.MIDI_Chart.Vocals.ChartedNotes;
+
+                var lyrics = part == 1 ? MIDITools.LyricsHarm1.Lyrics :
+                             part == 2 ? MIDITools.LyricsHarm2.Lyrics :
+                             part == 3 ? MIDITools.LyricsHarm3.Lyrics :
+                                         MIDITools.LyricsVocals.Lyrics;
+
+                foreach (var phraseMarker in phraseMarkers)
                 {
-                    StartMs = phraseMarker.PhraseStart * 1000.0,
-                    EndMs = phraseMarker.PhraseEnd * 1000.0
-                };
-
-                foreach (var note in MIDITools.MIDI_Chart.Vocals.ChartedNotes)
-                {
-                    if (note.NoteStart < phraseMarker.PhraseStart)
-                        continue;
-
-                    if (note.NoteStart >= phraseMarker.PhraseEnd)
-                        continue;
-
-                    string lyricText = FindLyricForNote(
-                        note.NoteStart,
-                        MIDITools.LyricsVocals.Lyrics);
-
-                    if (string.IsNullOrWhiteSpace(lyricText))
-                        continue;
-
-                    phrase.Notes.Add(new UltraStarNote
+                    var phrase = new UltraStarPhrase
                     {
-                        StartMs = note.NoteStart * 1000.0,
-                        EndMs = note.NoteEnd * 1000.0,
-                        MidiPitch = note.NoteNumber,
-                        Lyric = lyricText,
-                        Rap = lyricText.Contains("#") || lyricText.Contains("^")
-                    });
+                        StartMs = phraseMarker.PhraseStart * 1000.0,
+                        EndMs = phraseMarker.PhraseEnd * 1000.0
+                    };
+
+                    foreach (var note in chartedNotes)
+                    {
+                        if (note.NoteStart < phraseMarker.PhraseStart)
+                            continue;
+
+                        if (note.NoteStart >= phraseMarker.PhraseEnd)
+                            continue;
+
+                        string lyricText = FindLyricForNote(
+                            note.NoteStart,
+                            lyrics);
+
+                        if (string.IsNullOrWhiteSpace(lyricText))
+                            continue;
+
+                        phrase.Notes.Add(new UltraStarNote
+                        {
+                            StartMs = note.NoteStart * 1000.0,
+                            EndMs = note.NoteEnd * 1000.0,
+                            MidiPitch = note.NoteNumber,
+                            Lyric = lyricText,
+                            Rap = lyricText.Contains("#") || lyricText.Contains("^")
+                        });
+                    }
+
+                    if (phrase.Notes.Count > 0)
+                        phrases.Add(phrase);
                 }
 
-                if (phrase.Notes.Count > 0)
-                    phrases.Add(phrase);
+                return phrases;
             }
 
-            var allNotes = phrases
+            // Export whichever harmony tracks contain usable vocals.
+            if (radioHarmonies.Checked)
+            {
+                for (int part = 1; part <= 3; part++)
+                {
+                    var phrases = CollectVocalPart(part);
+
+                    if (phrases.Count == 0)
+                        continue;
+
+                    vocalParts.Add(phrases);
+
+                    Log("Found HARM" + part + " with " +
+                        phrases.Sum(p => p.Notes.Count) + " vocal notes");
+                }
+
+                if (vocalParts.Count == 0)
+                {
+                    Log("No harmonies found, falling back to PART VOCALS");
+                }
+            }
+
+            // Standard solo vocals, or fallback if no harmonies exist.
+            if (vocalParts.Count == 0)
+            {
+                var phrases = CollectVocalPart(0);
+
+                if (phrases.Count > 0)
+                    vocalParts.Add(phrases);
+            }
+
+            // Find the earliest vocal note across ALL exported parts.
+            var allNotes = vocalParts
+                .SelectMany(v => v)
                 .SelectMany(p => p.Notes)
                 .Where(n => !string.IsNullOrWhiteSpace(n.Lyric))
                 .OrderBy(n => n.StartMs)
@@ -509,21 +565,26 @@ namespace Nautilus
             if (allNotes.Count == 0)
                 return;
 
-            // Store the first vocal timing in GAP, then write notes relative to that.
+            bool isMultiplayer = vocalParts.Count > 1;
+
+            // Every vocal part must use the same GAP.
             double gapMs = allNotes[0].StartMs;
 
             string artist = Parser.Songs[0].Artist.Replace("\"", "");
             string title = Parser.Songs[0].Name.Replace("\"", "");
 
-            string txtPath = Path.Combine(path, (Tools.CleanString(artist + " - " + title, false) + ".txt"));
+            string txtPath = Path.Combine(path,
+                Tools.CleanString(artist + " - " + title, false) + ".txt");
 
             Log("Writing TXT file:");
             Log(txtPath);
+
             using (var sw = new StreamWriter(txtPath, false, utf8NoBom))
             {
                 sw.WriteLine("#VERSION:1.1.0");
                 sw.WriteLine("#TITLE:" + Parser.Songs[0].Name);
                 sw.WriteLine("#ARTIST:" + Parser.Songs[0].Artist);
+
                 if (isMidi)
                 {
                     sw.WriteLine("#AUDIO:song.ogg");
@@ -532,6 +593,7 @@ namespace Nautilus
                 {
                     sw.WriteLine("#AUDIO:" + artist + " - " + title + ext);
                 }
+
                 if (IsInstrumental)
                 {
                     sw.WriteLine("#VOCALS:" + artist + " - " + title + " [VOC]" + ext);
@@ -539,6 +601,7 @@ namespace Nautilus
                 }
 
                 string cover = artist + " - " + title + " [CO].jpg";
+
                 if (File.Exists(Path.Combine(path, cover)))
                 {
                     sw.WriteLine("#COVER:" + cover);
@@ -563,7 +626,9 @@ namespace Nautilus
                 }
 
                 double previewStartSec = Parser.Songs[0].PreviewStart / 1000.0;
-                sw.WriteLine("#PREVIEWSTART:" + previewStartSec.ToString("0.###", CultureInfo.InvariantCulture));
+
+                sw.WriteLine("#PREVIEWSTART:" +
+                    previewStartSec.ToString("0.###", CultureInfo.InvariantCulture));
 
                 if (!string.IsNullOrWhiteSpace(Parser.Songs[0].ChartAuthor))
                 {
@@ -572,54 +637,85 @@ namespace Nautilus
 
                 sw.WriteLine("#COMMENT:Created with Nautilus");
 
-                foreach (var phrase in phrases.OrderBy(p => p.StartMs))
+                // Multiplayer singer names.
+                if (isMultiplayer)
                 {
-                    var notes = phrase.Notes
-                        .Where(n => !string.IsNullOrWhiteSpace(n.Lyric))
-                        .OrderBy(n => n.StartMs)
-                        .ToList();
-
-                    bool nextSyllableContinuesWord = false;
-
-                    for (int i = 0; i < notes.Count; i++)
+                    for (int part = 0; part < vocalParts.Count; part++)
                     {
-                        var note = notes[i];
+                        sw.WriteLine("#P" + (part + 1) + ":Singer " + (part + 1));
+                    }
+                }
 
-                        string rawLyric = note.Lyric ?? "";
-
-                        string lyric = PrepareUltraStarLyric(
-                            rawLyric,
-                            isFirstSyllableInPhrase: i == 0,
-                            continuationFromPrevious: nextSyllableContinuesWord);
-
-                        // This sets the state for the NEXT syllable.
-                        nextSyllableContinuesWord = ContinuesIntoNextSyllable(rawLyric);
-
-                        if (string.IsNullOrEmpty(lyric))
-                            continue;
-
-                        int startBeat = (int)Math.Round((note.StartMs - gapMs) / beatMs);
-                        int lengthBeat = Math.Max(1, (int)Math.Round((note.EndMs - note.StartMs) / beatMs));
-                        int pitch = note.MidiPitch - 60;
-
-                        string type = note.Golden ? "*" : note.Freestyle ? "F" : note.Rap ? "R" : ":";
-
-                        sw.WriteLine(type + " " + startBeat + " " + lengthBeat + " " + pitch + " " + lyric);
+                // Write each vocal part independently.
+                for (int part = 0; part < vocalParts.Count; part++)
+                {
+                    if (isMultiplayer)
+                    {
+                        sw.WriteLine("P" + (part + 1));
                     }
 
-                    int phraseEndBeat = (int)Math.Round((phrase.EndMs - gapMs) / beatMs);
-
-                    if (notes.Count > 0)
+                    foreach (var phrase in vocalParts[part].OrderBy(p => p.StartMs))
                     {
-                        int lastNoteStartBeat = (int)Math.Round((notes[notes.Count - 1].StartMs - gapMs) / beatMs);
-                        phraseEndBeat = Math.Max(phraseEndBeat, lastNoteStartBeat + 1);
-                    }
+                        var notes = phrase.Notes
+                            .Where(n => !string.IsNullOrWhiteSpace(n.Lyric))
+                            .OrderBy(n => n.StartMs)
+                            .ToList();
 
-                    sw.WriteLine("- " + phraseEndBeat);
+                        bool nextSyllableContinuesWord = false;
+
+                        for (int i = 0; i < notes.Count; i++)
+                        {
+                            var note = notes[i];
+
+                            string rawLyric = note.Lyric ?? "";
+
+                            string lyric = PrepareUltraStarLyric(
+                                rawLyric,
+                                isFirstSyllableInPhrase: i == 0,
+                                continuationFromPrevious: nextSyllableContinuesWord);
+
+                            nextSyllableContinuesWord =
+                                ContinuesIntoNextSyllable(rawLyric);
+
+                            if (string.IsNullOrEmpty(lyric))
+                                continue;
+
+                            int startBeat = (int)Math.Round(
+                                (note.StartMs - gapMs) / beatMs);
+
+                            int lengthBeat = Math.Max(1, (int)Math.Round(
+                                (note.EndMs - note.StartMs) / beatMs));
+
+                            int pitch = note.MidiPitch - 60;
+
+                            string type = note.Golden ? "*" :
+                                          note.Freestyle ? "F" :
+                                          note.Rap ? "R" : ":";
+
+                            sw.WriteLine(type + " " + startBeat + " " +
+                                lengthBeat + " " + pitch + " " + lyric);
+                        }
+
+                        int phraseEndBeat = (int)Math.Round(
+                            (phrase.EndMs - gapMs) / beatMs);
+
+                        if (notes.Count > 0)
+                        {
+                            int lastNoteStartBeat = (int)Math.Round(
+                                (notes[notes.Count - 1].StartMs - gapMs) / beatMs);
+
+                            phraseEndBeat = Math.Max(
+                                phraseEndBeat, lastNoteStartBeat + 1);
+                        }
+
+                        sw.WriteLine("- " + phraseEndBeat);
+                    }
                 }
 
                 sw.WriteLine("E");
             }
+
+            Log("Exported " + vocalParts.Count + " vocal part(s)");
             Log("Finished");
         }
 
@@ -656,8 +752,11 @@ namespace Nautilus
             // Preserve the fact that "-" meant continuation, but don't display it.
             lyric = lyric.TrimEnd();
 
-            if (lyric.EndsWith("-") || lyric.EndsWith("="))
+            if (lyric.EndsWith("-"))
+            {
                 lyric = lyric.Substring(0, lyric.Length - 1);
+            }
+            lyric = lyric.Replace("=", "-");
 
             lyric = lyric.Replace("+", "~"); //preserve the slide
             lyric = lyric.Replace("_", " ");

@@ -44,10 +44,14 @@
             this.radioWAV = new System.Windows.Forms.RadioButton();
             this.radioMP3 = new System.Windows.Forms.RadioButton();
             this.backgroundWorker1 = new System.ComponentModel.BackgroundWorker();
+            this.groupBox1 = new System.Windows.Forms.GroupBox();
+            this.radioHarmonies = new System.Windows.Forms.RadioButton();
+            this.radioSolo = new System.Windows.Forms.RadioButton();
             this.contextMenuStrip1.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.picWorking)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.picPin)).BeginInit();
             this.grpFormat.SuspendLayout();
+            this.groupBox1.SuspendLayout();
             this.SuspendLayout();
             // 
             // btnReset
@@ -190,7 +194,7 @@
             this.grpFormat.Controls.Add(this.radioOGG);
             this.grpFormat.Controls.Add(this.radioWAV);
             this.grpFormat.Controls.Add(this.radioMP3);
-            this.grpFormat.Location = new System.Drawing.Point(12, 77);
+            this.grpFormat.Location = new System.Drawing.Point(95, 73);
             this.grpFormat.Name = "grpFormat";
             this.grpFormat.Size = new System.Drawing.Size(221, 41);
             this.grpFormat.TabIndex = 73;
@@ -239,6 +243,42 @@
             this.backgroundWorker1.DoWork += new System.ComponentModel.DoWorkEventHandler(this.backgroundWorker1_DoWork);
             this.backgroundWorker1.RunWorkerCompleted += new System.ComponentModel.RunWorkerCompletedEventHandler(this.backgroundWorker1_RunWorkerCompleted);
             // 
+            // groupBox1
+            // 
+            this.groupBox1.Controls.Add(this.radioHarmonies);
+            this.groupBox1.Controls.Add(this.radioSolo);
+            this.groupBox1.Location = new System.Drawing.Point(328, 73);
+            this.groupBox1.Name = "groupBox1";
+            this.groupBox1.Size = new System.Drawing.Size(191, 41);
+            this.groupBox1.TabIndex = 75;
+            this.groupBox1.TabStop = false;
+            this.groupBox1.Text = "Solo or Harmonies?";
+            // 
+            // radioHarmonies
+            // 
+            this.radioHarmonies.AutoSize = true;
+            this.radioHarmonies.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.radioHarmonies.Location = new System.Drawing.Point(103, 18);
+            this.radioHarmonies.Name = "radioHarmonies";
+            this.radioHarmonies.Size = new System.Drawing.Size(75, 17);
+            this.radioHarmonies.TabIndex = 1;
+            this.radioHarmonies.TabStop = true;
+            this.radioHarmonies.Text = "Harmonies";
+            this.radioHarmonies.UseVisualStyleBackColor = true;
+            // 
+            // radioSolo
+            // 
+            this.radioSolo.AutoSize = true;
+            this.radioSolo.Checked = true;
+            this.radioSolo.Cursor = System.Windows.Forms.Cursors.Hand;
+            this.radioSolo.Location = new System.Drawing.Point(16, 18);
+            this.radioSolo.Name = "radioSolo";
+            this.radioSolo.Size = new System.Drawing.Size(81, 17);
+            this.radioSolo.TabIndex = 0;
+            this.radioSolo.TabStop = true;
+            this.radioSolo.Text = "Solo Vocals";
+            this.radioSolo.UseVisualStyleBackColor = true;
+            // 
             // UltraStarConverter
             // 
             this.AllowDrop = true;
@@ -246,6 +286,7 @@
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.BackColor = System.Drawing.SystemColors.GradientInactiveCaption;
             this.ClientSize = new System.Drawing.Size(590, 335);
+            this.Controls.Add(this.groupBox1);
             this.Controls.Add(this.grpFormat);
             this.Controls.Add(this.picPin);
             this.Controls.Add(this.picWorking);
@@ -269,6 +310,8 @@
             ((System.ComponentModel.ISupportInitialize)(this.picPin)).EndInit();
             this.grpFormat.ResumeLayout(false);
             this.grpFormat.PerformLayout();
+            this.groupBox1.ResumeLayout(false);
+            this.groupBox1.PerformLayout();
             this.ResumeLayout(false);
             this.PerformLayout();
 
@@ -291,5 +334,8 @@
         private System.ComponentModel.BackgroundWorker backgroundWorker1;
         private System.Windows.Forms.ContextMenuStrip contextMenuStrip1;
         private System.Windows.Forms.ToolStripMenuItem exportLogFileToolStripMenuItem;
+        private System.Windows.Forms.GroupBox groupBox1;
+        private System.Windows.Forms.RadioButton radioHarmonies;
+        private System.Windows.Forms.RadioButton radioSolo;
     }
 }

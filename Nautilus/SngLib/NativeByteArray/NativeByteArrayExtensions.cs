@@ -13,22 +13,20 @@ namespace Nautilus.Cysharp.Collections
             long readTotal = 0;
             int read;
 
-            byte[] bufferChunk = new byte[8192]; // ✅ Fixed 8KB chunk (no huge buffer)
+            byte[] bufferChunk = new byte[8192];
 
             while ((read = await stream.ReadAsync(bufferChunk, 0, bufferChunk.Length, cancellationToken).ConfigureAwait(false)) != 0)
             {
                 progress?.Report(readTotal);
-
-                // ✅ Correct pointer arithmetic for unmanaged memory
+                                
                 unsafe
                 {
                     Marshal.Copy(bufferChunk, 0, IntPtr.Add((IntPtr)buffer.buffer, (int)(readTotal)), read);
                 }
 
-                readTotal += read; // ✅ Update read total after copying
+                readTotal += read;
             }
 
-            // ✅ Ensure correct final buffer size
             buffer.Resize(readTotal);
         }
 
@@ -36,7 +34,7 @@ namespace Nautilus.Cysharp.Collections
         {
             using (var fs = new FileStream(path, mode, FileAccess.Write, FileShare.ReadWrite, 1, useAsync: true))
             {
-                await buffer.WriteToAsync(fs, progress: progress, cancellationToken: cancellationToken);
+                await buffer.WriteToAsync(fs, progress: progress, cancellationToken: cancellationToken).ConfigureAwait(true);
             }
         }
 
@@ -45,7 +43,7 @@ namespace Nautilus.Cysharp.Collections
             foreach (var item in buffer.AsReadOnlyMemoryList(chunkSize))
             {
                 byte[] data = item.ToArray(); // Convert ReadOnlyMemory<byte> to byte[]
-                await stream.WriteAsync(data, 0, data.Length, cancellationToken); // Use correct overload
+                await stream.WriteAsync(data, 0, data.Length, cancellationToken).ConfigureAwait(true); // Use correct overload
 
                 progress?.Report(data.Length);
             }

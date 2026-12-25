@@ -315,6 +315,10 @@ namespace Nautilus
             {
                 Application.Run(new RBAEditor(Color.FromArgb(37, 89, 201), Color.Black));
             }
+            else if (argument.Contains("-rbaconv"))
+            {
+                Application.Run(new RBAConverter(Color.FromArgb(37, 89, 201), Color.Black));
+            }
             else if (argument.Contains("-usb"))
             {
                 Application.Run(new RBtoUSB());

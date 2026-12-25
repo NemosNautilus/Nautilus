@@ -282,7 +282,7 @@ namespace Nautilus.Sng
                     var knownAudio = MatchesNames(fileName, supportedAudioNames);
                     if (knownAudio)
                     {
-                        await LargeFile.ReadAllBytesAsync(file, fileDataArray);
+                        await LargeFile.ReadAllBytesAsync(file, fileDataArray).ConfigureAwait(true);
                         fileData = (MakeFileName(fileName, true), fileDataArray);
                     }
                 }
@@ -296,7 +296,7 @@ namespace Nautilus.Sng
                 }
                 else if (string.Equals(fileName, "notes.mid", StringComparison.OrdinalIgnoreCase))
                 {
-                    await LargeFile.ReadAllBytesAsync(file, fileDataArray);
+                    await LargeFile.ReadAllBytesAsync(file, fileDataArray).ConfigureAwait(true);
                     fileData = ("notes.mid", fileDataArray);
                 }
                 else if (string.Equals(fileName, "notes.chart", StringComparison.OrdinalIgnoreCase))
@@ -305,7 +305,7 @@ namespace Nautilus.Sng
                     {
                         ReadFeedbackChartMetadata(sngFile, file);
                     }
-                    await LargeFile.ReadAllBytesAsync(file, fileDataArray);
+                    await LargeFile.ReadAllBytesAsync(file, fileDataArray).ConfigureAwait(true);
                     fileData = ("notes.chart", fileDataArray);
                 }
                 else if (imageRegex.IsMatch(file))
@@ -313,18 +313,18 @@ namespace Nautilus.Sng
                     var knownImage = MatchesNames(fileName, supportedImageNames);
                     if (knownImage)
                     {
-                        await LargeFile.ReadAllBytesAsync(file, fileDataArray);
+                        await LargeFile.ReadAllBytesAsync(file, fileDataArray).ConfigureAwait(true);
                         fileData = (MakeFileName(fileName, true), fileDataArray);
                     }
                 }
                 else if (videoRegex.IsMatch(file) && fileName.StartsWith("video", StringComparison.OrdinalIgnoreCase))
                 {
-                    await LargeFile.ReadAllBytesAsync(file, fileDataArray);
+                    await LargeFile.ReadAllBytesAsync(file, fileDataArray).ConfigureAwait(true);
                     fileData = (MakeFileName(fileName, true), fileDataArray);
                 }
                 else // Include other unknown files
                 {
-                    await LargeFile.ReadAllBytesAsync(file, fileDataArray);
+                    await LargeFile.ReadAllBytesAsync(file, fileDataArray).ConfigureAwait(true);
                     fileData = (fileName, fileDataArray);
                 }
 
@@ -349,7 +349,7 @@ namespace Nautilus.Sng
             {
                 _random.NextBytes(sngFile.XorMask);
 
-                (long startingSize, long encodedSize) = await EncodeFolder(sngFile, songFolder);
+                (long startingSize, long encodedSize) = await EncodeFolder(sngFile, songFolder).ConfigureAwait(true);
 
                 SngSerializer.SaveSngFile(sngFile, fullPath);
             }

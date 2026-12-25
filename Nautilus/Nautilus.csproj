@@ -47,10 +47,10 @@
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
     <CodeAnalysisRuleSet>MinimumRecommendedRules.ruleset</CodeAnalysisRuleSet>
-    <PlatformTarget>x86</PlatformTarget>
+    <PlatformTarget>AnyCPU</PlatformTarget>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseVSHostingProcess>false</UseVSHostingProcess>
-    <Prefer32Bit>false</Prefer32Bit>
+    <Prefer32Bit>true</Prefer32Bit>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
     <DebugType>none</DebugType>
@@ -125,6 +125,9 @@
     <Reference Include="IPAddressControlLib">
       <HintPath>bin\Debug\bin\IPAddressControlLib.dll</HintPath>
     </Reference>
+    <Reference Include="LibOrbisPkg">
+      <HintPath>E:\Downloads\PkgTool-0.2.231\LibOrbisPkg.dll</HintPath>
+    </Reference>
     <Reference Include="LibVLCSharp, Version=3.10.0.0, Culture=neutral, processorArchitecture=MSIL">
       <HintPath>..\packages\LibVLCSharp.3.10.0\lib\net471\LibVLCSharp.dll</HintPath>
     </Reference>
@@ -136,9 +139,6 @@
     </Reference>
     <Reference Include="Microsoft.Bcl.Memory, Version=11.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\packages\Microsoft.Bcl.Memory.11.0.0\lib\net462\Microsoft.Bcl.Memory.dll</HintPath>
-    </Reference>
-    <Reference Include="Microsoft.Office.Interop.Excel, Version=12.0.0.0, Culture=neutral, PublicKeyToken=71e9bce111e9429c">
-      <EmbedInteropTypes>True</EmbedInteropTypes>
     </Reference>
     <Reference Include="Microsoft.VisualBasic" />
     <Reference Include="MidiCS">
@@ -164,9 +164,6 @@
     </Reference>
     <Reference Include="PresentationCore" />
     <Reference Include="PresentationFramework" />
-    <Reference Include="Rocksmith2014PsarcLib">
-      <HintPath>bin\Debug\bin\Rocksmith2014PsarcLib.dll</HintPath>
-    </Reference>
     <Reference Include="SharpMp4Parser">
       <HintPath>bin\debug\bin\SharpMp4Parser.dll</HintPath>
     </Reference>
@@ -254,6 +251,7 @@
     <Compile Include="AdvancedArtConverter.designer.cs">
       <DependentUpon>AdvancedArtConverter.cs</DependentUpon>
     </Compile>
+    <Compile Include="ArtworkRequest.cs" />
     <Compile Include="AudioAnalyzer.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -266,6 +264,8 @@
     <Compile Include="AudioConverterGUI.Designer.cs">
       <DependentUpon>AudioConverterGUI.cs</DependentUpon>
     </Compile>
+    <Compile Include="BandFuseAudio.cs" />
+    <Compile Include="BandFuseConverter.cs" />
     <Compile Include="BinaryEx\BinaryEx.Read.cs" />
     <Compile Include="BinaryEx\BinaryEx.ReadOnlySpanRead.cs" />
     <Compile Include="BinaryEx\BinaryEx.SpanRead.cs" />
@@ -329,7 +329,9 @@
     <Compile Include="EventManagerEditor.Designer.cs">
       <DependentUpon>EventManagerEditor.cs</DependentUpon>
     </Compile>
+    <Compile Include="FNFOpusRemuxer.cs" />
     <Compile Include="FnFParser.cs" />
+    <Compile Include="GuitarPraiseConverter.cs" />
     <Compile Include="libForgeDTA.cs" />
     <Compile Include="libForgeMidi.cs" />
     <Compile Include="libForgeTexture.cs" />
@@ -341,6 +343,9 @@
       <DependentUpon>MoggMaker.cs</DependentUpon>
     </Compile>
     <Compile Include="MoggSplitter.cs" />
+    <Compile Include="PowerGigConverter.cs" />
+    <Compile Include="ProChordNames.cs" />
+    <Compile Include="ProInstrumentChart.cs" />
     <Compile Include="Properties\Resources.Designer.cs">
       <AutoGen>True</AutoGen>
       <DesignTime>True</DesignTime>
@@ -352,6 +357,11 @@
     <Compile Include="RBAEditor.designer.cs">
       <DependentUpon>RBAEditor.cs</DependentUpon>
     </Compile>
+    <Compile Include="RockRevolutionAudio.cs" />
+    <Compile Include="RockRevolutionSong.cs" />
+    <Compile Include="RocksmithConverter2012.cs" />
+    <Compile Include="RocksmithProConverter.cs" />
+    <Compile Include="RocksmithPsarc.cs" />
     <Compile Include="SMDialog.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -375,6 +385,7 @@
     <Compile Include="UltraStarConverter.Designer.cs">
       <DependentUpon>UltraStarConverter.cs</DependentUpon>
     </Compile>
+    <Compile Include="UltraStarDeluxe.cs" />
     <Compile Include="Wine.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -803,6 +814,7 @@
       <DependentUpon>Worker.cs</DependentUpon>
     </EmbeddedResource>
     <None Include="app.config" />
+    <Compile Include="GameTexture.cs" />
     <None Include="Nautilus_1_TemporaryKey.pfx" />
     <None Include="Nautilus_2_TemporaryKey.pfx" />
     <None Include="Nautilus_TemporaryKey.pfx" />
@@ -823,6 +835,7 @@
     <None Include="Resources\XK4.bin" />
     <None Include="Resources\XK5.bin" />
     <None Include="Resources\XK6.bin" />
+    <Compile Include="RocksmithConverter2014.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="Resources\settings.png" />
@@ -835,6 +848,8 @@
     <None Include="Resources\lyrics1.png" />
     <None Include="Resources\wine.png" />
     <None Include="Resources\karaoke_outro.png" />
+    <None Include="Resources\musicbrainz.png" />
+    <None Include="Resources\itunes.png" />
     <Content Include="submarine.ico" />
     <None Include="bin\Debug\res\thumbs\GH3.jpg" />
     <None Include="bin\Debug\res\thumbs\GH4WT.jpg" />

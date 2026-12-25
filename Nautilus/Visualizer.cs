@@ -1,4 +1,6 @@
 ﻿using LibForge.Midi;
+using LibOrbisPkg.PFS;
+using LibOrbisPkg.PKG;
 using LibVLCSharp.Shared;
 using LibVLCSharp.WinForms;
 using MidiCS;
@@ -20,10 +22,10 @@ using System.Drawing.Text;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Net;
-using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml.Linq;
@@ -43,7 +45,6 @@ namespace Nautilus
     public partial class Visualizer : Form
     {
         private static int intVocals;
-        private string AlbumArt;
         private string imgLink;
         public string sCON;
         private bool reset;
@@ -83,7 +84,6 @@ namespace Nautilus
         private string CustomFontName;
         private bool ProKeysEnabled = true;
         private readonly string config;
-        private readonly List<string> FilesToDelete;
         private bool PlayDrums;
         private bool PlayBass;
         private bool PlayGuitar;
@@ -144,30 +144,23 @@ namespace Nautilus
         private string[] mp3Files;
         private string[] wavFiles;
         private string[] cltFiles;
-        private bool isM4A;
+        private bool isFortniteMultichannel;
         private bool isOpus;
         private bool isOgg;
         private bool isMP3;
         private bool isWAV;
         private bool isFNF;
+        private bool isWEM;
         private bool BASS_INIT;
-        private bool isRS2014;
-        private string GHWTDE_INI_PATH;
-        private string GHWTDE_EXT_PATH;
-        private string XML_PATH;
-        private string XMA_PATH;
-        private string XMA_EXT_PATH;
+        private string powerGigAudioPath;
+        private string djHeroAudioPath;
         private bool isBandFuse;
         private bool isYARG;
         private bool isGHWTDE;
        
         private readonly MIDIStuff MIDITools;
-        private double songLength;
-        private readonly string tempFile;
-        private readonly NemoFnFParser fnfParser;
-        private string m4aFilePath;
+        private string fortniteAudioPath;
         private bool volSlide;
-        private static readonly HttpClient httpClient = new HttpClient();
         private string songArtist;
         private string songAlbum;
         private Image rb3Version;
@@ -177,6 +170,27 @@ namespace Nautilus
         private MediaPlayer _mediaPlayer;
         private VideoView videoView;
         private bool videoIsFullScreen = false;
+        private Media _currentVlcMedia;
+        private string _songVideoPath;
+
+        private readonly object _vlcQueueLock = new object();
+        private Task _vlcQueue = Task.CompletedTask;
+
+        private readonly Stopwatch _videoSyncClock =
+            Stopwatch.StartNew();
+
+        private const int VideoSyncInterval = 500;
+        private const int VideoSyncTolerance = 1000;
+        private int _videoRequestVersion;
+
+        private bool _videoClosing;
+        private bool _videoCloseReady;
+        private Dictionary<string, Func<int>> bandFuseFactories =
+    new Dictionary<string, Func<int>>(
+        StringComparer.OrdinalIgnoreCase);
+
+        [DllImport(@"bin\bass_vgmstream.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int BASS_VGMSTREAM_StreamCreate([MarshalAs(UnmanagedType.LPUTF8Str)] string file, BASSFlag flags);
 
         public Visualizer(Color ButtonBackColor, Color ButtonTextColor, string inFile)
         {
@@ -215,9 +229,7 @@ namespace Nautilus
             nautilus3 = new nTools();
             Parser = new DTAParser();
             MIDITools = new MIDIStuff();
-            fnfParser = new NemoFnFParser();
             picLogo.AllowDrop = true;
-            FilesToDelete = new List<string>();
             BassStreams = new List<int>();
             opusFiles = new string[20];
             oggFiles = new string[20];
@@ -225,7 +237,6 @@ namespace Nautilus
             wavFiles = new string[20];
             cltFiles = new string[20];
             var author_logo = Application.StartupPath + "\\author.png";
-            tempFile = Application.StartupPath + "\\bin\\temp";
             if (File.Exists(author_logo))
             {
                 GetLogo(author_logo);
@@ -399,22 +410,37 @@ namespace Nautilus
             videoView.Top = 0;
             videoView.BringToFront();
 
-            await loadDefaults();
+            await loadDefaults().ConfigureAwait(true);
+        }
+
+        private int CreateBandFuseStream(string audio)
+        {
+            if (bandFuseFactories.TryGetValue(audio, out var factory))
+            {
+                return factory();
+            }
+
+            return BandFuseAudio.CreateStream(audio);
         }
 
         private async Task loadDefaults()
         {
             reset = true;
             StopPlayback();
-            videoView.Visible = false;
-            await Task.Run(() => _mediaPlayer.Stop());
-            _mediaPlayer.Media = null;
+            bandFuseFactories.Clear();
+            await ClearSongVideoAsync().ConfigureAwait(true);
+            ClearAlbumArtwork();
+            ClearSongWorkFolder();
+            nautilus3.PlayingSongOggData = null;
+
+            sCON = "";
+            volSlide = false;
+            djHeroAudioPath = null;
             isTBRBDLC = false;
             isGDRBDLC = false;
             isBandFuse = false;
             isGHWTDE = false;
-            isRS2014 = false;
-            MIDITools.Initialize(false);
+            MIDITools.Initialize(true);
             lblLyrics.Invalidate();
             lblLyrics.Visible = false;                        
             picPlayPause.Image = Tools.NemoLoadImage(Application.StartupPath + "\\res\\play\\play.png");
@@ -466,23 +492,26 @@ namespace Nautilus
             toolTip1.SetToolTip(diffDrums, "No Part");
             toolTip1.SetToolTip(diffVocals, "No Part");
             toolTip1.SetToolTip(diffKeys, "No Part");
-            opusFiles = new string[20];
-            oggFiles = new string[20];
-            foreach (var wav in wavFiles)
-            {
-                Tools.DeleteFile(wav);
-            }
-            wavFiles = new string[20];
-            mp3Files = new string[20];
-            cltFiles = new string[20];
-            PlaybackSeconds = 0.00;
+            opusFiles = Array.Empty<string>();
+            oggFiles = Array.Empty<string>();
+            wavFiles = Array.Empty<string>();
+            mp3Files = Array.Empty<string>();
+            cltFiles = Array.Empty<string>();
+
+            PlaybackSeconds = 0.0;
+
             isOpus = false;
             isOgg = false;
             isWAV = false;
-            isRS2014 = false;
-            isM4A = false;
-            RESOURCE_ALBUM_ART = null;
-            picAlbumArt.Image = null;
+            isMP3 = false;
+            isFortniteMultichannel = false;
+            isWEM = false;
+            isFNF = false;
+            isYARG = false;
+
+            powerGigAudioPath = null;
+            rsAudioFile = null;
+            fortniteAudioPath = null;
             if (string.IsNullOrWhiteSpace(UserProfile))
             {
                 numFontName.Value = 20;
@@ -542,7 +571,6 @@ namespace Nautilus
             }            
             RESOURCE_ICON1 = null;
             RESOURCE_ICON2 = null;
-            Tools.DeleteFile(tempFile);
             videoView.Visible = false;
             picLastFM.Visible = true;
             toolTip1.SetToolTip(lblBottom, "");
@@ -550,95 +578,142 @@ namespace Nautilus
             picVisualizer.Invalidate();
         }
 
-        public void getImage(String file)
-        {            
-            if (!Directory.Exists(Application.StartupPath + "\\visualizer\\"))
+        private void ClearAlbumArtwork()
+        {
+            var previousArt = RESOURCE_ALBUM_ART;
+            var previousPicture = picAlbumArt.Image;
+
+            RESOURCE_ALBUM_ART = null;
+            picAlbumArt.Image = null;
+            picAlbumArt.Tag = null;
+
+            previousArt?.Dispose();
+
+            if (previousPicture != null &&
+                !ReferenceEquals(previousPicture, previousArt))
             {
-                Directory.CreateDirectory(Application.StartupPath + "\\visualizer\\");
+                previousPicture.Dispose();
             }
-            var ext = "";
-            var imgMoved = false;
+        }
+
+        private void SetAlbumArtwork(Image artwork)
+        {
+            if (artwork == null)
+                return;
+
+            var folder = CreateSongWorkSubfolder(
+                "cover_" + Guid.NewGuid().ToString("N"));
+
+            var outputPath = Path.Combine(folder, "album.png");
+
+            var normalized = new Bitmap(artwork);
+
             try
             {
-                //if not passed a string path for the image
-                //show dialog box to find one
+                normalized.Save(outputPath, ImageFormat.Png);
+            }
+            catch
+            {
+                normalized.Dispose();
+                throw;
+            }
+
+            ClearAlbumArtwork();
+
+            RESOURCE_ALBUM_ART = normalized;
+            picAlbumArt.Tag = outputPath;
+
+            picVisualizer.Invalidate();
+        }
+
+        public void getImage(string file)
+        {
+            Image artwork = null;
+
+            try
+            {
                 if (string.IsNullOrWhiteSpace(file))
                 {
-                    var openFileDialog1 = new OpenFileDialog
-                        {
-                            Filter = "Image Files|*.bmp;*.tif;*.dds;*.jpg;*.jpeg;*.gif;*.png;*.png_xbox;*.png_ps3;*.png_ps4;*.png_wii;*.tpl",
-                            Title = "Select an album art image",
-                            InitialDirectory = Tools.CurrentFolder
-                        };
-                    if (openFileDialog1.ShowDialog() == DialogResult.OK)
+                    using (var dialog = new OpenFileDialog
                     {
-                        AlbumArt = openFileDialog1.FileName;
-                        Tools.CurrentFolder = Path.GetDirectoryName(openFileDialog1.FileName);
-                    }
-                    else
+                        Filter = "Image Files|*.bmp;*.tif;*.dds;*.jpg;*.jpeg;*.gif;*.png;*.png_xbox;*.png_ps3;*.png_ps4;*.png_wii;*.tpl",
+                        Title = "Select an album art image",
+                        InitialDirectory = Tools.CurrentFolder
+                    })
                     {
-                        return;
-                    }
-                }
-                else
-                {
-                    //if file is not blank, then use that for the image
-                    ext = Path.GetExtension(file.ToLowerInvariant());
-                    var exts = new List<string> { ".jpg", ".bmp", ".tif", ".dds", ".gif", ".tpl", ".png", ".jpeg", ".png_xbox", ".png_ps3", ".png_ps4", ".png_wii" };
-                    var isImage = exts.Contains(ext);
+                        if (dialog.ShowDialog() != DialogResult.OK)
+                            return;
 
-                    if (isImage)
-                    {
-                        AlbumArt = file;
-                    }
-                    else
-                    {
-                        return;
+                        file = dialog.FileName;
+                        Tools.CurrentFolder = Path.GetDirectoryName(file);
                     }
                 }
-                if (string.IsNullOrWhiteSpace(AlbumArt)) return;
-                var newArt = Application.StartupPath + "\\visualizer\\" + Path.GetFileNameWithoutExtension(AlbumArt) + ".png";
+
+                if (!File.Exists(file))
+                    return;
+
+                var ext = Path.GetExtension(file).ToLowerInvariant();
+
                 switch (ext)
                 {
                     case ".png_ps4":
-                        using (var fileStream = new FileStream(AlbumArt, FileMode.Open, FileAccess.Read))
+                        using (var stream = File.OpenRead(file))
                         {
                             var converter = new TextureConverter();
-                            RESOURCE_ALBUM_ART = converter.ToBitmap(TextureReader.ReadStream(fileStream), 0);
+
+                            artwork = converter.ToBitmap(
+                                TextureReader.ReadStream(stream), 0);
                         }
-                        imgMoved = true;
                         break;
+
                     case ".dds":
-                    case ".png_ps3":
                     case ".png_xbox":
-                        if (Tools.ConvertRBImage(AlbumArt, newArt, "png"))
-                        {
-                            RESOURCE_ALBUM_ART = Tools.NemoLoadImage(newArt);
-                        }
-                        imgMoved = true;
-                        break;
-                    case ".tpl":
+                    case ".png_ps3":
                     case ".png_wii":
-                        if (Tools.ConvertWiiImage(AlbumArt, newArt, "png"))
+                    case ".tpl":
                         {
-                            RESOURCE_ALBUM_ART = Tools.NemoLoadImage(newArt);
+                            var folder = CreateSongWorkSubfolder(
+                                "art_" + Guid.NewGuid().ToString("N"));
+
+                            var input = Path.Combine(folder, "album" + ext);
+                            var output = Path.Combine(folder, "album.png");
+
+                            File.Copy(file, input, true);
+
+                            var converted = ext == ".png_wii" || ext == ".tpl"
+                                ? Tools.ConvertWiiImage(input, output, "png", false)
+                                : Tools.ConvertRBImage(input, output, "png", false);
+
+                            if (converted && File.Exists(output))
+                            {
+                                artwork = Tools.NemoLoadImage(output);
+                            }
+
+                            break;
                         }
-                        imgMoved = true;
-                        break;
+
                     default:
-                        RESOURCE_ALBUM_ART = Tools.NemoLoadImage(AlbumArt);
-                        newArt = AlbumArt;
+                        artwork = Tools.NemoLoadImage(file);
                         break;
                 }
-                picAlbumArt.Tag = imgMoved? AlbumArt : newArt;
+
+                SetAlbumArtwork(artwork);
             }
             catch (Exception ex)
             {
-                MessageBox.Show("There was an error:\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(
+                    "There was an error loading album artwork:\n\n" +
+                    ex.Message,
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
             }
-            picVisualizer.Invalidate();
+            finally
+            {
+                artwork?.Dispose();
+            }
         }
-        
+
         private void ChangeDifficulty_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
@@ -684,11 +759,26 @@ namespace Nautilus
 
         private async void btnClear_Click(object sender, EventArgs e)
         {
-            Tools.DeleteFolder(Application.StartupPath + "\\visualizer\\", true);
-            sCON = "";
-            await loadDefaults();
-            txtSong.Focus();
-            picVisualizer.Invalidate();
+            if (IsSongLoadInProgress || _videoClosing)
+                return;
+
+            _loadingInput = true;
+
+            try
+            {
+                await loadDefaults().ConfigureAwait(true);
+
+                txtSong.Focus();
+                picVisualizer.Invalidate();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Clear Visualizer: " + ex);
+            }
+            finally
+            {
+                _loadingInput = false;
+            }
         }
 
         private void HandleDragEnter(object sender, DragEventArgs e)
@@ -697,98 +787,600 @@ namespace Nautilus
                 e.Effect = DragDropEffects.All;
         }
 
-        private async Task LoadYARGPS3Folder(string folder)
+        private static DirectoryInfo FindWiiMetaFolder(string folder)
         {
-            var dta = Directory.GetFiles(folder, "songs.dta", SearchOption.AllDirectories);
-            var png = Directory.GetFiles(folder, "*.png_xbox", SearchOption.AllDirectories);
-            var png_ps3 = Directory.GetFiles(folder, "*.png_ps3", SearchOption.AllDirectories);
-            var ymogg = Directory.GetFiles(folder, "*.yarg_mogg", SearchOption.AllDirectories);
-            var mogg = Directory.GetFiles(folder, "*.mogg", SearchOption.AllDirectories);
-            
-            if (dta == null || dta.Count() == 0)
+            var directory = new DirectoryInfo(folder);
+
+            while (directory != null)
             {
-                MessageBox.Show("Assumed YARG/PS3 folder structure but no songs.dta file found\n\nTIP: If you're trying to play a Clone Hero song, drag/drop the song.ini file", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-            if ((png == null || png.Count() == 0) && (png_ps3 == null || png_ps3.Count() == 0))
-            {
-                MessageBox.Show("Assumed YARG/PS3 folder structure but no *.png_xbox or *.png_ps3 file found\n\nTIP: If you're trying to play a Clone Hero song, drag/drop the song.ini file", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-            }
-            if ((ymogg == null || ymogg.Count() == 0) && (mogg == null || mogg.Count() == 0))
-            {
-                MessageBox.Show("Assumed YARG/PS3 folder structure but no *.yarg_mogg or *.mogg file found\n\nTIP: If you're trying to play a Clone Hero song, drag/drop the song.ini file", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-            if (!Parser.ReadDTA(File.ReadAllBytes(dta[0])) || !Parser.Songs.Any())
-            {
-                MessageBox.Show("Something went wrong reading that songs.dta file", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-            if (Parser.Songs.Count > 1)
-            {
-                MessageBox.Show("It looks like this is a pack...\nWhat were you expecting me to do with this?\nTry a single song, please",
-                        Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-            await loadDefaults();
-            if (png != null && png.Count() > 0)
-            {
-                getImage(png[0]);
-            }
-            else if (png_ps3 != null && png_ps3.Count() > 0)
-            {
-                getImage(png_ps3[0]);
-            }
-            loadDTA();
-            if (ymogg.Count() > 0)
-            {
-                if (!nautilus3.DecY(ymogg[0], DecryptMode.ToMemory))
+                if (directory.Name.EndsWith(
+                    "_meta", StringComparison.OrdinalIgnoreCase))
                 {
-                    MessageBox.Show("Failed to decrypt *.yarg_mogg file, can't play audio", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
+                    return directory;
                 }
-                isYARG = true;
+
+                directory = directory.Parent;
             }
-            else if (mogg.Count() > 0)
-            {                
-                if (!nautilus3.DecM(File.ReadAllBytes(mogg[0]), false, false, DecryptMode.ToMemory))
-                {
-                    MessageBox.Show("Failed to decrypt *.mogg file, can't play audio", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
+
+            return null;
+        }
+
+        private static bool IsWiiDta(string dta)
+        {
+            if (!File.Exists(dta))
+                return false;
+
+            var folder = Path.GetDirectoryName(dta);
+
+            if (FindWiiMetaFolder(folder) != null)
+                return true;
+
+            // Detect Wii DLC paths in merged song folders.
+            if (Regex.IsMatch(
+                File.ReadAllText(dta),
+                @"dlc/[^/]+/[^/]+/content/songs/",
+                RegexOptions.IgnoreCase))
+            {
+                return true;
             }
-            else
+
+            return Directory.EnumerateFiles(
+                folder, "*_keep.png_wii",
+                SearchOption.AllDirectories).Any();
+        }
+
+        private async Task LoadWiiSong(string dta)
+        {
+            await loadDefaults().ConfigureAwait(true);
+
+            picWorking.Visible = true;
+            nautilus3.PlayingSongOggData = null;
+
+            try
             {
-                return;
-            }            
-            var edat = Directory.GetFiles(folder, "*.edat", SearchOption.AllDirectories);
-            if (edat.Any())
-            {
-                var rap = GetRapPath(edat[0], Application.StartupPath + "\\bin\\raps\\");
-                if (!string.IsNullOrEmpty(rap)) //retail encryption
+                if (!Parser.ReadDTA(File.ReadAllBytes(dta)) ||
+                    !Parser.Songs.Any())
                 {
-                    Tools.DecryptRetailEdat(edat[0], edat[0].Replace(".edat", ""), rap);
+                    throw new InvalidDataException(
+                        "Unable to read Wii song metadata.");
                 }
-                else //Onyx and Nautilus encryption
+
+                if (Parser.Songs.Count > 1)
                 {
-                    var content_id = GetEDATContentID(edat[0]);
-                    var short_id = GetShortContentID(content_id);
-                    var klic = Tools.GetKLIC(short_id);
-                    if (!Tools.DecryptCustomEdat(edat[0], edat[0].Replace(".edat", ""), klic)) //might fail if it's a C3 folder???
+                    throw new InvalidDataException(
+                        "Please select an individual Wii song, not a pack.");
+                }
+
+                var song = Parser.Songs[0];
+
+                // Normalize Wii internal song names.
+                if (!string.IsNullOrWhiteSpace(song.FilePath))
+                {
+                    var path = song.FilePath.Replace('\\', '/');
+
+                    song.InternalName = path.Substring(
+                        path.LastIndexOf('/') + 1);
+                }
+
+                var name = song.InternalName;
+
+                if (string.IsNullOrWhiteSpace(name) ||
+                    name == "." || name == ".." ||
+                    name.IndexOfAny(
+                        Path.GetInvalidFileNameChars()) >= 0)
+                {
+                    throw new InvalidDataException(
+                        "Invalid Wii internal song name.");
+                }
+
+                var metadataRoot = Path.GetDirectoryName(dta);
+
+                var audioBase = FindWiiAudioBase(
+                    metadataRoot, name);
+
+                if (string.IsNullOrEmpty(audioBase))
+                {
+                    throw new FileNotFoundException(
+                        "Unable to locate the full Wii song audio.");
+                }
+
+                var mogg = audioBase + ".mogg";
+                var midi = audioBase + ".mid";
+
+                // Decode the MOGG for immediate playback.
+                if (!nautilus3.DecM(File.ReadAllBytes(mogg),
+                    false, false, DecryptMode.ToMemory) ||
+                    nautilus3.PlayingSongOggData == null ||
+                    nautilus3.PlayingSongOggData.Length == 0)
+                {
+                    throw new InvalidDataException(
+                        "Unable to process Wii song audio.");
+                }
+
+                loadDTA();
+
+                var workFolder = GetSongWorkFolder();
+
+                // Convert Wii album artwork from a private copy.
+                var art = Path.Combine(
+                    metadataRoot, name, "gen",
+                    name + "_keep.png_wii");
+
+                if (File.Exists(art))
+                {
+                    getImage(art);
+                }
+
+                // Read MIDI for synchronized lyrics.
+                if (File.Exists(midi) && HasMidiHeader(midi))
+                {
+                    try
                     {
-                        //try again but with C3 fixed klic
-                        Tools.DecryptCustomEdat(edat[0], edat[0].Replace(".edat", ""));
+                        var localMidi = Path.Combine(
+                            workFolder, "notes.mid");
+
+                        File.Copy(midi, localMidi, true);
+
+                        ReadMidi(localMidi);
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine(
+                            "Wii MIDI: " + ex.Message);
+
+                        MIDITools.Initialize(true);
+                        lblLyrics.Visible = false;
+                    }
+                }
+
+                Height = maxHeight;
+
+                await ProcessAudio().ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                StopPlayback();
+
+                nautilus3.PlayingSongOggData = null;
+
+                ClearSongWorkFolder();
+
+                picPlayPause.Cursor = Cursors.No;
+                picStop.Cursor = Cursors.No;
+
+                MessageBox.Show(
+                    "Error loading Wii song:\n\n" + ex.Message,
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+            finally
+            {
+                picWorking.Visible = false;
+            }
+        }
+        
+        private static string FindWiiAudioBase(
+    string metadataRoot, string name)
+        {
+            // Check for a merged song folder first.
+            var localBase = Path.Combine(
+                metadataRoot, name, name);
+
+            if (File.Exists(localBase + ".mogg"))
+                return localBase;
+
+            var metaFolder = FindWiiMetaFolder(metadataRoot);
+
+            if (metaFolder == null || metaFolder.Parent == null)
+                return null;
+
+            var relativePath = metadataRoot
+                .Substring(metaFolder.FullName.Length)
+                .TrimStart('\\', '/');
+
+            // Conventional _meta -> _song naming.
+            var songFolderName = metaFolder.Name.Substring(
+                0, metaFolder.Name.Length - 5) + "_song";
+
+            var songFolder = Path.Combine(
+                metaFolder.Parent.FullName, songFolderName);
+
+            var expectedBase = Path.Combine(
+                songFolder, relativePath, name, name);
+
+            if (File.Exists(expectedBase + ".mogg"))
+                return expectedBase;
+
+            // Support packages with different numeric prefixes.
+            var candidates = Directory.GetDirectories(
+                metaFolder.Parent.FullName, "*_song")
+                .Select(folder => Path.Combine(
+                    folder, relativePath, name, name))
+                .Where(path => File.Exists(path + ".mogg"))
+                .ToList();
+
+            if (candidates.Count > 1)
+            {
+                throw new InvalidDataException(
+                    "Multiple matching Wii audio folders were found.");
+            }
+
+            return candidates.FirstOrDefault();
+        }
+
+        private static string FindWiiDtaFromSongFolder(string folder)
+        {
+            var songFolder = new DirectoryInfo(folder);
+
+            while (songFolder != null &&
+                   !songFolder.Name.EndsWith(
+                       "_song", StringComparison.OrdinalIgnoreCase))
+            {
+                songFolder = songFolder.Parent;
+            }
+
+            if (songFolder == null || songFolder.Parent == null)
+                return null;
+
+            var selectedPath = Path.GetFullPath(folder)
+                .TrimEnd('\\', '/') + "\\";
+
+            var metaFolders = Directory.GetDirectories(
+                songFolder.Parent.FullName, "*_meta");
+
+            var matches = new List<string>();
+
+            foreach (var metaFolder in metaFolders)
+            {
+                var dtaFiles = Directory.GetFiles(
+                    metaFolder, "songs.dta",
+                    SearchOption.AllDirectories);
+
+                foreach (var dta in dtaFiles)
+                {
+                    var parser = new DTAParser();
+
+                    if (!parser.ReadDTA(File.ReadAllBytes(dta)) ||
+                        !parser.Songs.Any())
+                    {
+                        continue;
+                    }
+
+                    foreach (var song in parser.Songs)
+                    {
+                        var name = song.InternalName;
+
+                        if (!string.IsNullOrWhiteSpace(song.FilePath))
+                        {
+                            var path = song.FilePath.Replace('\\', '/');
+
+                            name = path.Substring(
+                                path.LastIndexOf('/') + 1);
+                        }
+
+                        if (string.IsNullOrWhiteSpace(name) ||
+                            name == "." || name == ".." ||
+                            name.IndexOfAny(
+                                Path.GetInvalidFileNameChars()) >= 0)
+                        {
+                            continue;
+                        }
+
+                        var audioBase = FindWiiAudioBase(
+                            Path.GetDirectoryName(dta), name);
+
+                        if (!string.IsNullOrEmpty(audioBase) &&
+                            Path.GetFullPath(audioBase).StartsWith(
+                                selectedPath,
+                                StringComparison.OrdinalIgnoreCase))
+                        {
+                            matches.Add(dta);
+                            break;
+                        }
                     }
                 }
             }
-            var midi = Directory.GetFiles(folder, "*.mid", SearchOption.AllDirectories);
-            if (midi.Any())
+
+            if (matches.Count > 1)
             {
-                ReadMidi(midi[0]);
+                throw new InvalidDataException(
+                    "Multiple matching Wii metadata files were found.");
             }
-            //extract audio file for previewing
+
+            return matches.FirstOrDefault();
+        }
+
+        private async Task LoadYARGPS3Folder(string folder)
+        {
+            var dta = Directory.GetFiles(
+                folder, "songs.dta", SearchOption.AllDirectories);
+
+            if (dta.Length == 0)
+            {
+                var wiiDta = FindWiiDtaFromSongFolder(folder);
+
+                if (!string.IsNullOrEmpty(wiiDta))
+                {
+                    await LoadWiiSong(wiiDta).ConfigureAwait(true);
+                    return;
+                }
+
+                throw new InvalidDataException(
+                    "No songs.dta file found in the selected folder.");
+            }
+
+            if (dta.Length != 1)
+            {
+                throw new InvalidDataException(
+                    "Multiple songs.dta files found. Please select a single song.");
+            }
+
+            if (IsWiiDta(dta[0]))
+            {
+                await LoadWiiSong(dta[0]).ConfigureAwait(true);
+                return;
+            }
+
+            await LoadRockBandDta(dta[0]).ConfigureAwait(true);
+        }
+
+        private async Task LoadRockBandDta(
+            string dta,
+            bool resetSong = true,
+            bool allowMetadataOnly = false)
+        {
+            var parser = new DTAParser();
+
+            if (!parser.ReadDTA(File.ReadAllBytes(dta)) ||
+                !parser.Songs.Any())
+            {
+                throw new InvalidDataException(
+                    "Unable to read song metadata.");
+            }
+
+            if (parser.Songs.Count != 1)
+            {
+                throw new InvalidDataException(
+                    "Please select a single song, not a pack.");
+            }
+
+            var name = parser.Songs[0].InternalName;
+            var basePath = FindRockBandAudioBase(dta, name);
+
+            if (string.IsNullOrEmpty(basePath) && !allowMetadataOnly)
+            {
+                throw new FileNotFoundException(
+                    "Unable to locate audio for " + name);
+            }
+
+            if (resetSong)
+            {
+                await loadDefaults().ConfigureAwait(true);
+            }
+
+            Parser = parser;
+
+            if (string.IsNullOrEmpty(basePath))
+            {
+                loadDTA();
+                picPlayPause.Cursor = Cursors.No;
+                picStop.Cursor = Cursors.No;
+                return;
+            }
+
+            var folder = Path.GetDirectoryName(basePath);
+            var ymogg = basePath + ".yarg_mogg";
+            var mogg = basePath + ".mogg";
+
+            isYARG = File.Exists(ymogg);
+
+            loadDTA();
+
+            // Prefer the appropriate platform artwork.
+            var extensions = isYARG
+                ? new[] { ".png_xbox", ".png_ps3" }
+                : new[] { ".png_ps3", ".png_xbox" };
+
+            var art = extensions
+                .SelectMany(ext => new[]
+                {
+            Path.Combine(folder, "gen", name + "_keep" + ext),
+            basePath + "_keep" + ext
+                })
+                .Concat(new[]
+                {
+            Path.Combine(folder, "album.png"),
+            Path.Combine(folder, "album.jpg"),
+            Path.Combine(folder, "album.jpeg")
+                })
+                .FirstOrDefault(File.Exists);
+
+            if (!string.IsNullOrEmpty(art))
+            {
+                getImage(art);
+            }
+
+            // Audio
+            var success = isYARG
+                ? nautilus3.DecY(ymogg, DecryptMode.ToMemory)
+                : nautilus3.DecM(
+                    File.ReadAllBytes(mogg),
+                    false, false, DecryptMode.ToMemory);
+
+            if (!success ||
+                nautilus3.PlayingSongOggData == null ||
+                nautilus3.PlayingSongOggData.Length == 0)
+            {
+                nautilus3.PlayingSongOggData = null;
+
+                throw new InvalidDataException(
+                    "Unable to process song audio.");
+            }
+
+            // MIDI and lyrics
+            ReadOptionalRockBandMidi(PrepareRockBandMidi(basePath));
+
+            // Optional background video
+            PrepareSongVideo(folder);
+
             Height = maxHeight;
-            await ProcessAudio();
+            await ProcessAudio().ConfigureAwait(true);
+        }
+
+        private string FindRockBandAudioBase(string dta, string name)
+        {
+            if (string.IsNullOrWhiteSpace(name) ||
+                name == "." ||
+                name == ".." ||
+                name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                return null;
+            }
+
+            var root = Path.GetDirectoryName(dta);
+
+            var candidates = new[]
+            {
+                Path.Combine(root, name, name),
+                Path.Combine(root, name)
+            };
+
+            foreach (var candidate in candidates)
+            {
+                if (File.Exists(candidate + ".yarg_mogg") ||
+                    File.Exists(candidate + ".mogg"))
+                {
+                    return candidate;
+                }
+            }
+
+            // Support nonstandard extracted folder structures.
+            var matches = Directory.GetFiles(
+                    root, name + ".mogg", SearchOption.AllDirectories)
+                .Concat(Directory.GetFiles(
+                    root, name + ".yarg_mogg", SearchOption.AllDirectories))
+                .Select(f => Path.Combine(
+                    Path.GetDirectoryName(f),
+                    Path.GetFileNameWithoutExtension(f)))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            if (matches.Length > 1)
+            {
+                throw new InvalidDataException(
+                    "Multiple matching audio files found for " + name);
+            }
+
+            return matches.FirstOrDefault();
+        }
+
+        private string PrepareRockBandMidi(string basePath)
+        {
+            var edat = basePath + ".mid.edat";
+            var midi = basePath + ".mid";
+            var output = Path.Combine(GetSongWorkFolder(), "notes.mid");
+
+            if (File.Exists(edat))
+            {
+                try
+                {
+                    var rap = GetRapPath(
+                        edat,
+                        Path.Combine(Application.StartupPath, "bin", "raps"));
+
+                    if (!string.IsNullOrEmpty(rap))
+                    {
+                        if (Tools.DecryptRetailEdat(edat, output, rap) &&
+                            HasMidiHeader(output))
+                        {
+                            return output;
+                        }
+                    }
+                    else
+                    {
+                        var contentId = GetEDATContentID(edat);
+                        var shortId = GetShortContentID(contentId);
+
+                        if (!string.IsNullOrWhiteSpace(shortId))
+                        {
+                            var klic = Tools.GetKLIC(shortId);
+
+                            if (Tools.DecryptCustomEdat(edat, output, klic) &&
+                                HasMidiHeader(output))
+                            {
+                                return output;
+                            }
+                        }
+
+                        Tools.DeleteFile(output);
+
+                        // Try the standard C3 custom encryption.
+                        if (Tools.DecryptCustomEdat(edat, output) &&
+                            HasMidiHeader(output))
+                        {
+                            return output;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine(
+                        "Visualizer EDAT decryption: " + ex.Message);
+                }
+            }
+
+            Tools.DeleteFile(output);
+
+            // Fall back to an unencrypted MIDI.
+            if (HasMidiHeader(midi))
+            {
+                File.Copy(midi, output, true);
+                return output;
+            }
+
+            return null;
+        }
+
+        private void ReadOptionalRockBandMidi(string midi)
+        {
+            if (string.IsNullOrEmpty(midi) ||
+                !HasMidiHeader(midi))
+            {
+                return;
+            }
+
+            try
+            {
+                ReadMidi(midi);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(
+                    "Rock Band MIDI: " + ex.Message);
+
+                MIDITools.Initialize(true);
+                lblLyrics.Visible = false;
+            }
+        }
+
+        private static bool HasMidiHeader(string path)
+        {
+            try
+            {
+                using (var stream = File.OpenRead(path))
+                {
+                    return stream.Length >= 14 &&
+                           stream.ReadByte() == 'M' &&
+                           stream.ReadByte() == 'T' &&
+                           stream.ReadByte() == 'h' &&
+                           stream.ReadByte() == 'd';
+                }
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         string GetRapPath(string edatPath, string rapFolder)
@@ -808,20 +1400,6 @@ namespace Nautilus
 
                 return File.Exists(rapPath) ? rapPath : null;
             }
-        }
-
-        string GetPKGContentID(string pkg)
-        {
-            using (FileStream fs = File.OpenRead(pkg))
-            {
-                PKGHeader header = new PKGHeader();
-                header.ReadHeader(fs);
-
-                if (header.PackageMagic != 0x7F504B47)
-                    return null;
-
-                return header.ContentID?.TrimEnd('\0').Trim();
-            }            
         }
 
         string GetEDATContentID(string edat)
@@ -845,212 +1423,555 @@ namespace Nautilus
             return contentID.Substring(contentID.LastIndexOf('-') + 1)
                 .TrimEnd('\0').Trim();
         }
-
+        
         private async Task PlayFnFSong(string m4a)
         {
-            await loadDefaults();
-            picWorking.Visible = true;
-            m4aFilePath = m4a;
-
-            var folder = Path.GetDirectoryName(m4a);
-            var ini = Directory.GetFiles(folder, "song.ini");
-            var fnf = Directory.GetFiles(folder, "song.fnf");
-            if (ini.Count() > 0)
-            {
-                Parser.ReadINIFile(ini[0]);
-                loadDTA();
-            }
-            else if (fnf.Count() > 0)
-            {
-                Parser.ReadINIFile(fnf[0]);
-                loadDTA();
-            }
-            else
-            {
-                MessageBox.Show("Assumed Fortnite Festival structure but did not find metadata. Aborting.", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                picWorking.Visible = false;
-                return;
-            }
-
-            var artPNG = Directory.GetFiles(folder, "album.png");
-            var artJPG = Directory.GetFiles(folder, "album.jpg");
-            if (artPNG.Count() > 0)
-            {
-                getImage(artPNG[0]);
-            }
-            else if (artJPG.Count() > 0)
-            {
-                getImage(artJPG[0]);
-            }
-
-            InitBass();
-            fnfWorker.RunWorkerAsync();
+            await PlayFNFFolder(m4a).ConfigureAwait(true);
         }
+
+        private Task QueueVlcOperation(Action operation)
+        {
+            lock (_vlcQueueLock)
+            {
+                _vlcQueue = _vlcQueue.ContinueWith(
+                    previous =>
+                    {
+                        try
+                        {
+                            operation();
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.WriteLine("LibVLC: " + ex);
+                        }
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.None,
+                    TaskScheduler.Default);
+
+                return _vlcQueue;
+            }
+        }
+
 
         private async void Visualizer_DragDrop(object sender, DragEventArgs e)
         {
-            var files = (string[]) e.Data.GetData(DataFormats.FileDrop);
-            Tools.CurrentFolder = Path.GetDirectoryName(files[0]);
-
-            /*BeginInvoke(new Action(async () =>
+            try
             {
-                await HandleDragDrop(files[0]);
-            }));*/
-            await HandleDragDrop(files[0]);
+                var files = e.Data?.GetData(
+                    DataFormats.FileDrop) as string[];
+
+                if (files == null || files.Length == 0)
+                    return;
+
+                await LoadInputAsync(files[0]).ConfigureAwait(true);
+            }
+            catch { }
         }
 
-        private async Task HandleDragDrop(string file)
-        {
-            if (string.IsNullOrEmpty(file)) return;
+        private bool _loadingInput;
 
-            bool isFolder = File.GetAttributes(file).HasFlag(FileAttributes.Directory);
-            if (isFolder)
+        private bool IsSongLoadInProgress =>
+            _loadingInput ||
+            uploader.IsBusy;
+
+        private async Task LoadInputAsync(string file)
+        {
+            if (string.IsNullOrWhiteSpace(file))
+                return;
+
+            if (_videoClosing)
+                return;
+
+            if (IsSongLoadInProgress)
             {
-                //let's check if it's Fortnite Festival structure with more than just the preview.m4a file
-                var m4aFiles = Directory.GetFiles(file, "*.m4a", SearchOption.TopDirectoryOnly);
-                foreach (var m4a in m4aFiles)
-                {
-                    if (!Path.GetFileName(m4a).Equals("preview.m4a"))
-                    {
-                        await PlayFnFSong(m4a);
-                        return;
-                    }
-                    MessageBox.Show("Assumed Fortnite Festival structure but did not find .m4a audio file, aborting.", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    return;
-                }
-                //otherwise assume Yarg/PS3 folder structure
-                await LoadYARGPS3Folder(file);
+                MessageBox.Show(
+                    "Please wait until the current song finishes loading.",
+                    Text, MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+
                 return;
             }
 
-            var ext = Path.GetExtension(file).ToLowerInvariant();
-            var exts = new List<string> { ".jpg", ".bmp", ".tif", ".dds", ".gif", ".tpl", ".png", ".jpeg", ".png_xbox", ".png_ps3", ".png_ps4", ".png_wii" };
-            var isImage = exts.Contains(ext);
+            _loadingInput = true;
 
-            if (isImage)
+            try
             {
-                getImage(file);
-            }
-            else
-            {
-                try
+                file = Path.GetFullPath(file);
+
+                bool isFolder = Directory.Exists(file);
+
+                if (!isFolder && !File.Exists(file))
                 {
-                    if (VariousFunctions.ReadFileType(file) == XboxFileType.STFS)
+                    throw new FileNotFoundException(
+                        "The specified file could not be found.", file);
+                }
+
+                Tools.CurrentFolder = isFolder
+                    ? file
+                    : Path.GetDirectoryName(file);
+                if (isFolder)
+                {
+                    if (IsFortniteFolder(file))
                     {
-                        var package = new STFSPackage(file);
-                        if (!package.ParseSuccess) return;
-                        if (package.Header.TitleID == (uint)1514538961)
+                        await PlayFNFFolder(file).ConfigureAwait(true);
+                        return;
+                    }
+
+                    var m4a = Directory.GetFiles(
+                        file, "*.m4a", SearchOption.TopDirectoryOnly)
+                        .FirstOrDefault(f =>
+                            !Path.GetFileName(f).Equals(
+                                "preview.m4a",
+                                StringComparison.OrdinalIgnoreCase));
+
+                    if (!string.IsNullOrEmpty(m4a))
+                    {
+                        await PlayFnFSong(m4a).ConfigureAwait(true);
+                        return;
+                    }
+
+                    var ini = Path.Combine(file, "song.ini");
+
+                    if (File.Exists(ini))
+                    {
+                        if (Directory.Exists(Path.Combine(file, "Content")))
                         {
-                            package.CloseIO();
-                            await ExtractPowerGig(file);
-                            return;
-                        }
-                        else if (package.Header.TitleID == (uint)1296435155)
-                        {
-                            package.CloseIO();
-                            await ExtractBandFuse(file);
-                            return;
-                        }
-                        else if (package.Header.TitleID == 0x41560844)
-                        {
-                            package.CloseIO();
-                            await ExtractPlayDJHero(file, false);
-                            return;
-                        }
-                        else if (package.Header.TitleID == 0x4156087F)
-                        {
-                            package.CloseIO();
-                            await ExtractPlayDJHero(file, true);
-                            return;
-                        }
-                        else //assume Harmonix game
-                        {
-                            package.CloseIO();
-                            await loadDefaults();
-                            await  loadCON(file);
-                        }
-                    }
-                    else if (Path.GetExtension(file.ToLowerInvariant()) == ".pkg")
-                    {
-                        await ExtractPKG(file);
-                    }
-                    else if (Path.GetExtension(file.ToLowerInvariant()) == ".sng")
-                    {
-                        await ExtractSNG(file);
-                    }
-                    else if (Path.GetExtension(file.ToLowerInvariant()) == ".yargsong")
-                    {
-                        await ExtractYARG(file);
-                    }
-                    else if (Path.GetExtension(file.ToLowerInvariant()) == ".psarc")
-                    {
-                        await ExtractPsArc(file);
-                    }
-                    else if (Path.GetExtension(file.ToLowerInvariant()) == ".xml")
-                    {
-                        await ExtractXMA(file);
-                    }
-                    else if (Path.GetExtension(file.ToLowerInvariant()) == ".fnf")
-                    {
-                        await PlayFNFFolder(file);
-                    }
-                    else if (Path.GetExtension(file.ToLowerInvariant()) == ".m4a")
-                    {
-                        await PlayFnFSong(file);
-                    }
-                    else if (Path.GetExtension(file.ToLowerInvariant()) == ".songdta_ps4")
-                    {
-                        await loadPS4Files(file);
-                    }
-                    else if (Path.GetFileName(file).ToLowerInvariant() == "song.ini")
-                    {
-                        //check if it's GHWT:DE format
-                        if (Directory.Exists(Path.GetDirectoryName(file) + "\\Content\\"))
-                        {
-                            GHWTDE_INI_PATH = file;
-                            await PlayGHWTDEFolder();
+                            await PlayGHWTDEFolder(ini).ConfigureAwait(true);
                         }
                         else
                         {
-                            await PlayCHFolder(Path.GetDirectoryName(file));
+                            await PlayCHFolder(file).ConfigureAwait(true);
                         }
+
+                        return;
                     }
-                    else if (Path.GetFileName(file).ToLowerInvariant() == "songs.dta")
+
+                    var ps4Songs = Directory.GetFiles(
+                    file, "*.songdta_ps4", SearchOption.AllDirectories);
+
+                    if (ps4Songs.Length > 0)
                     {
-                        if (!Parser.ReadDTA(File.ReadAllBytes(file)) || !Parser.Songs.Any())
+                        if (ps4Songs.Length != 1)
                         {
-                            MessageBox.Show("Something went wrong reading that songs.dta file", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                            return;
+                            throw new InvalidDataException(
+                                "Please select an individual RB4 song folder.");
                         }
-                        if (Parser.Songs.Count > 1)
-                        {
-                            MessageBox.Show("It looks like this is a pack...\nWhat were you expecting me to do with this?\nTry a single song, please",
-                                    Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                            return;
-                        }
-                        await loadDefaults();
-                        loadDTA();
+
+                        await loadPS4Files(ps4Songs[0]).ConfigureAwait(true);
+                        return;
                     }
-                    else
-                    {
-                        MessageBox.Show("That's not a valid file\nTry again", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    }
+
+                    await LoadYARGPS3Folder(file).ConfigureAwait(true);
+                    return;
                 }
-                catch (Exception ex)
+
+                if (RockRevolutionSong.IsSongFile(file))
                 {
-                    MessageBox.Show("There was an error accessing that file\nThe error says:\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    await LoadRockRevolution(file).ConfigureAwait(true);
+                    return;
+                }
+                var ext = Path.GetExtension(file).ToLowerInvariant();
+                var exts = new List<string> { ".jpg", ".bmp", ".tif", ".dds", ".gif", ".tpl", ".png", ".jpeg", ".png_xbox", ".png_ps3", ".png_ps4", ".png_wii" };
+                var isImage = exts.Contains(ext);
+
+                if (isImage)
+                {
+                    getImage(file);
+                }
+                else
+                {
+                    try
+                    {
+                        if (VariousFunctions.ReadFileType(file) == XboxFileType.STFS)
+                        {
+                            var package = new STFSPackage(file);
+                            if (!package.ParseSuccess) return;
+                            if (package.Header.TitleID == (uint)1514538961)
+                            {
+                                package.CloseIO();
+                                await ExtractPowerGig(file).ConfigureAwait(true);
+                                return;
+                            }
+                            else if (package.Header.TitleID == (uint)1296435155)
+                            {
+                                await ExtractBandFuse(package).ConfigureAwait(true);
+                                return;
+                            }
+                            else if (package.Header.TitleID == 0x41560844)
+                            {
+                                package.CloseIO();
+                                await ExtractPlayDJHero(file, false).ConfigureAwait(true);
+                                return;
+                            }
+                            else if (package.Header.TitleID == 0x4156087F)
+                            {
+                                package.CloseIO();
+                                await ExtractPlayDJHero(file, true).ConfigureAwait(true);
+                                return;
+                            }
+                            else // Assume Harmonix game
+                            {
+                                await loadCON(file, package).ConfigureAwait(true);
+                            }
+                        }
+                        else if (Path.GetExtension(file.ToLowerInvariant()) == ".pkg" || Path.GetExtension(file.ToLowerInvariant()) == ".fpkg")
+                        {
+                            if (Tools.GetPkgType(file) == PkgType.PS3)
+                            {
+                                await ExtractPS3PKG(file).ConfigureAwait(true);
+                            }
+                            else if (Tools.GetPkgType(file) == PkgType.PS4)
+                            {
+                                await ExtractPS4PKG(file).ConfigureAwait(true);
+                            }
+                        }
+                        else if (ext == ".sng" || ext == ".yargsong")
+                        {
+                            await ExtractSNG(file).ConfigureAwait(true);
+                        }
+                        else if (Path.GetExtension(file.ToLowerInvariant()) == ".psarc" || Path.GetExtension(file.ToLowerInvariant()) == ".dat")
+                        {
+                            await ExtractPsArc(file).ConfigureAwait(true);
+                        }
+                        else if (Path.GetExtension(file).ToLowerInvariant() == ".txt" && UltraStarReader.IsUltraStarFile(file))
+                        {
+                            await PlayUltraStarDeluxe(file).ConfigureAwait(true);
+                        }
+                        else if (Path.GetExtension(file.ToLowerInvariant()) == ".xml")
+                        {
+                            await ExtractXMA(file).ConfigureAwait(true);
+                        }
+                        else if (Path.GetExtension(file.ToLowerInvariant()) == ".dpo")
+                        {
+                            await LoadGuitarPraise(file).ConfigureAwait(true);
+                        }
+                        else if (Path.GetExtension(file.ToLowerInvariant()) == ".fnf")
+                        {
+                            await PlayFNFFolder(file).ConfigureAwait(true);
+                        }
+                        else if (Path.GetExtension(file.ToLowerInvariant()) == ".m4a")
+                        {
+                            await PlayFnFSong(file).ConfigureAwait(true);
+                        }
+                        else if (Path.GetExtension(file.ToLowerInvariant()) == ".songdta_ps4")
+                        {
+                            await loadPS4Files(file).ConfigureAwait(true);
+                        }
+                        else if (Path.GetFileName(file).ToLowerInvariant() == "song.ini")
+                        {
+                            //check if it's GHWT:DE format
+                            if (Directory.Exists(Path.GetDirectoryName(file) + "\\Content\\"))
+                            {
+                                await PlayGHWTDEFolder(file).ConfigureAwait(true);
+                            }
+                            else
+                            {
+                                await PlayCHFolder(Path.GetDirectoryName(file)).ConfigureAwait(true);
+                            }
+                        }
+                        else if (Path.GetFileName(file).ToLowerInvariant() == "songs.dta")
+                        {
+                            if (IsWiiDta(file))
+                            {
+                                await LoadWiiSong(file).ConfigureAwait(true);
+                                return;
+                            }
+
+                            await LoadRockBandDta(file, true, true).ConfigureAwait(true);
+                        }
+                        else
+                        {
+                            MessageBox.Show("That's not a valid file\nTry again", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show("There was an error accessing that file\nThe error says:\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
                 }
             }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "There was an error accessing that file.\n\n" +
+                    ex.Message,
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+            finally
+            {
+                _loadingInput = false;
+            }
+        }
+
+
+
+        private async Task PlayUltraStarDeluxe(string file)
+        {
+            await loadDefaults().ConfigureAwait(true);
+
+            if (!UltraStarReader.IsUltraStarFile(file))
+                return;
+
+            var usSong = UltraStarReader.ReadSong(file);
+
+            if (usSong == null)
+                return;
+
+            bool hasStems = File.Exists(usSong.VocalsFile) &&
+                            File.Exists(usSong.InstrumentalFile);
+
+            var audio = hasStems
+                ? usSong.InstrumentalFile
+                : usSong.AudioFile;
+
+            if (!File.Exists(audio))
+                return;
+
+            var ext = Path.GetExtension(audio);
+
+            var song = new SongData
+            {
+                Name = usSong.Title,
+                Artist = usSong.Artist,
+                ChartAuthor = usSong.Charter,
+                Album = usSong.Album,
+                YearReleased = usSong.Year,
+                Genre = usSong.Genre,
+                Length = GetLocalAudioLength(audio),
+                FilePath = audio,
+                VideoStartTime = (int)Math.Round(-usSong.VideoGap * 1000.0),
+                Source = "UltraStar Deluxe"
+            };
+
+            if (song.Length <= 0)
+                return;
+            
+            Parser.Songs = new List<SongData> { song };
+            loadDTA();
+
+            if (File.Exists(usSong.CoverFile))
+            {
+                getImage(usSong.CoverFile);
+            }
+
+            var temp = CreateSongWorkSubfolder("ultrastar");
+            var tempMIDI = Path.Combine(temp, "notes.mid");
+            UltraStarReader.CreateMidi(usSong, tempMIDI);
+            MIDITools.ReadMIDIFile(tempMIDI, 170, true);
+            try
+            {
+                if (MIDITools.LyricsVocals.Lyrics.Any() || MIDITools.PhrasesVocals.Phrases.Any())
+                {
+                    lblLyrics.Visible = true;
+                }
+                else
+                {
+                    lblLyrics.Visible = false;
+                }
+            }
+            catch
+            {
+                lblLyrics.Visible = false;
+            }
+
+            var tempInstrumental = Path.Combine(temp, "backing" + Path.GetExtension(usSong.InstrumentalFile));
+            var tempVocals = Path.Combine(temp, "vocals" + Path.GetExtension(usSong.VocalsFile));
+            var tempBacking = Path.Combine(temp, "backing" + Path.GetExtension(usSong.AudioFile));
+            if (hasStems)
+            {
+                File.Copy(usSong.InstrumentalFile, tempInstrumental, true);
+                File.Copy(usSong.VocalsFile, tempVocals, true);
+            }
+            else
+            {
+                File.Copy(usSong.AudioFile, tempBacking, true);
+            }                                   
+            
+            Height = maxHeight;
+            picPlayPause.Cursor = Cursors.Hand;
+            picStop.Cursor = Cursors.Hand;
+            PlaybackSeconds = picPreview.Tag.ToString() == "preview" ? 30.0 : 0.0;
+            isMP3 = false;
+            isOgg = false;
+            isWAV = false;
+            switch (ext)
+            {
+                case ".mp3":
+                    {
+                        isMP3 = true;
+                        if (hasStems)
+                        {
+                            mp3Files = new[] { tempInstrumental, tempVocals };
+                        }
+                        else
+                        {
+                            mp3Files = new[] { tempBacking };
+                        }
+                    }                    
+                    break;
+                case ".ogg":
+                    {
+                        isOgg = true;
+                        if (hasStems)
+                        {
+                            oggFiles = new[] { tempInstrumental, tempVocals };
+                        }
+                        else
+                        {
+                            oggFiles = new[] { tempBacking };
+                        }
+                    }
+                    break;
+                case ".wav":
+                    {
+                        isWAV = true;
+                        if (hasStems)
+                        {
+                            wavFiles = new[] { tempInstrumental, tempVocals };
+                        }
+                        else
+                        {
+                            wavFiles = new[] { tempBacking };
+                        }
+                    }
+                    break;
+            }
+            await StartPlayback().ConfigureAwait(true);
+        }
+
+        private int GetLocalAudioLength(string audio)
+        {
+            if (!File.Exists(audio))
+                return 0;
+
+            InitBass();
+
+            if (!BASS_INIT)
+                return 0;
+
+            var stream = Bass.BASS_StreamCreateFile(
+                audio,
+                0L,
+                0L,
+                BASSFlag.BASS_STREAM_DECODE |
+                BASSFlag.BASS_SAMPLE_FLOAT);
+
+            if (stream == 0)
+                return 0;
+
+            try
+            {
+                var length = Bass.BASS_ChannelGetLength(stream);
+
+                if (length <= 0)
+                    return 0;
+
+                return (int)Math.Round(
+                    Bass.BASS_ChannelBytes2Seconds(stream, length) * 1000.0);
+            }
+            finally
+            {
+                Bass.BASS_StreamFree(stream);
+            }
+        }
+
+        private bool TryPrepareDJHeroAudio(string fsb, SongData song)
+        {
+            if (!File.Exists(fsb))
+                return false;
+
+            InitBass();
+
+            if (!BASS_INIT)
+                return false;
+
+            int stream = 0;
+
+            try
+            {
+                stream = BASS_VGMSTREAM_StreamCreate(
+                    fsb,
+                    BASSFlag.BASS_STREAM_DECODE |
+                    BASSFlag.BASS_SAMPLE_FLOAT);
+
+                if (stream == 0)
+                    return false;
+
+                var info = Bass.BASS_ChannelGetInfo(stream);
+
+                if (info == null || info.chans != 6)
+                    return false;
+
+                var length = Bass.BASS_ChannelGetLength(stream);
+
+                if (length <= 0)
+                    return false;
+
+                song.Length = (int)Math.Round(
+                    Bass.BASS_ChannelBytes2Seconds(stream, length) * 1000.0);
+
+                song.ChannelsTotal = 6;
+
+                song.ChannelsVocals = 2;
+                song.ChannelsVocalsStart = 0;
+
+                song.ChannelsCrowd = 2;
+                song.ChannelsCrowdStart = 4;
+
+                song.AttenuationValues = "0 0 0 0 0 0";
+                song.OriginalAttenuationValues = song.AttenuationValues;
+                song.PanningValues = "-1 1 -1 1 -1 1";
+
+                djHeroAudioPath = fsb;
+
+                BassStream = stream;
+                stream = 0;
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("DJ Hero native decoder: " + ex.Message);
+                return false;
+            }
+            finally
+            {
+                if (stream != 0)
+                    Bass.BASS_StreamFree(stream);
+            }
+        }
+
+        private async Task FinishDJHeroLoad(SongData song)
+        {
+            Parser.Songs = new List<SongData> { song };
+
+            lblSongLength.Text = Parser.GetSongDuration(
+                song.Length.ToString(CultureInfo.InvariantCulture));
+
+            txtTime.Text = lblSongLength.Text;
+            txtAlbum.Text = song.Album;
+            txtArtist.Text = song.Artist;
+            txtSong.Text = song.Name;
+
+            Height = maxHeight;
+            picPlayPause.Cursor = Cursors.Hand;
+            picStop.Cursor = Cursors.Hand;
+
+            if (!string.IsNullOrEmpty(djHeroAudioPath))
+                updatePlaybackInstruments();
+
+            await StartPlayback().ConfigureAwait(true);
         }
 
         private async Task ExtractPlayDJHero(string file, bool doDJHero2)
         {
-            await loadDefaults();
+            await loadDefaults().ConfigureAwait(true);
             picWorking.Visible = true;
 
-            var path = Application.StartupPath + "\\visualizer\\djhero\\";
-            Tools.DeleteFolder(path, true);
-            Directory.CreateDirectory(path);
+            var path = CreateSongWorkSubfolder("djhero") + "\\";
 
             var xPackage = new STFSPackage(file);
             if (!xPackage.ParseSuccess)
@@ -1064,9 +1985,7 @@ namespace Nautilus
             var setListing = path + "setlisting.xml";
             var manifest = path + "manifest.xml";
             var img = path + "albumart.img";
-            var far = path + "albumart.far";
             var fsb = path + "audio.fsb";
-            var xmaPath = path + "\\audio\\";
             string artPath = "";
             string dlcFolder = "";
             List<DJHeroTrack> tracks = new List<DJHeroTrack>();
@@ -1199,59 +2118,6 @@ namespace Nautilus
                     return;
                 }
 
-                /*if (doDJHero2) //apparently this all works, but there's no IMG files in the DLC FAR files, so ignore for now.
-                {
-                    //extract album art FAR file
-                    var x = tracks[trackIndex].FolderLocation.Replace(dlcFolder, dlcFolder + "/TrackPacks") + "/Male.FAR";
-                    xFile = xPackage.GetFile(x);
-                    if (xFile != null)
-                    {
-                        if (!xFile.ExtractToFile(far))
-                        {
-                            MessageBox.Show("Error extracting the album art file", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        }
-                        else
-                        {
-                            // Create an IFile instance from the input file
-                            IFile farFile = new LocalFile(null, far);
-                            // Check if it's a valid FSAR archive
-                            if (FSARPackage.IsFSAR(farFile) != PackageTestResult.YES)
-                            {
-                                MessageBox.Show("Error extracting the album art file", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                            }
-                            else
-                            {
-                                // Load the archive
-                                using (FSARPackage fsarPackage = FSARPackage.FromFile(farFile))
-                                {
-                                    // Retrieve all files from the archive
-                                    var allFiles = fsarPackage.GetAllFiles<FSARFile>();
-
-                                    foreach (var f in allFiles)
-                                    {
-                                        // Get file data
-                                        byte[] fileData = f.GetBytes();
-
-                                        // Construct output path
-                                        string relativePath = f.Name.Replace('/', Path.DirectorySeparatorChar);
-                                        string outputPath = Path.Combine(path, relativePath);
-
-                                        // Ensure the directory exists
-                                        string directory = Path.GetDirectoryName(outputPath);
-                                        if (!Directory.Exists(directory))
-                                        {
-                                            Directory.CreateDirectory(directory);
-                                        }
-
-                                        // Write the file
-                                        File.WriteAllBytes(outputPath, fileData);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }*/
-
                 //extract audio file
                 var audioPath = doDJHero2 ? tracks[trackIndex].FolderLocation + "/DJ.fsb" : tracks[trackIndex].FolderLocation + "/SinglePlayer/Medium/AudioTrack_Main.fsb";
                 xFile = xPackage.GetFile(audioPath);
@@ -1267,326 +2133,45 @@ namespace Nautilus
                 }
                 xPackage.CloseIO();
 
-                if (!Tools.XMASH(fsb))
+                var song = new SongData
                 {
-                    MessageBox.Show("Error extracting XMA files from the FSB container, can't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    Album = album,
+                    Artist = string.Join(", ", tracks[trackIndex].MixArtists),
+                    Name = string.Join(", ", tracks[trackIndex].MixNames)
+                };
+
+                if (!TryPrepareDJHeroAudio(fsb, song))
+                {
+                    MessageBox.Show(
+                        "Unable to decode DJ Hero audio.",
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+
                     picWorking.Visible = false;
                     return;
                 }
 
-                var XMAs = Directory.GetFiles(path, "*.xma", SearchOption.TopDirectoryOnly);
-                if (XMAs.Count() == 0)
-                {
-                    MessageBox.Show("Error extracting XMA files from the FSB container, can't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    picWorking.Visible = false;
-                    return;
-                }
+                await FinishDJHeroLoad(song).ConfigureAwait(true);
 
-                foreach (var xma in XMAs)
-                {
-                    if (!Tools.toWAV(xma))
-                    {
-                        MessageBox.Show("Failed to convert XMA file to WAV - can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                        Tools.DeleteFile(path + "\\towav.exe");
-                        picWorking.Visible = false;
-                        return;
-                    }
-                }
-                Tools.DeleteFile(path + "\\xmash.exe");
-                Tools.DeleteFile(path + "\\towav.exe");
-
-                foreach (var xma in XMAs)
-                {
-                    Tools.DeleteFile(xma);
-                }
-
-                var WAVs = Directory.GetFiles(path, "*.wav", SearchOption.TopDirectoryOnly);
-                foreach (var wav in WAVs)
-                {
-                    if (wav.Contains("1_1.wav"))
-                    {
-                        File.Move(wav, path + "vocals.wav");
-                    }
-                    else if (wav.Contains("1_2.wav"))
-                    {
-                        File.Move(wav, path + "backing.wav");
-                    }
-                    else if (wav.Contains("1_3.wav"))
-                    {
-                        File.Move(wav, path + "crowd.wav");
-                    }
-                }                               
-
-                wavFiles = Directory.GetFiles(path, "*.wav");
-                if (wavFiles.Any())
-                {
-                    isWAV = true;
-                    isMP3 = false;
-                    isOgg = false;
-                    isOpus = false;
-                    isM4A = false;
-
-                    //the metadata doesn't contain song data, let's get it from the mp3 files
-                    InitBass();
-                    var stream = Bass.BASS_StreamCreateFile(wavFiles[0], 0L, File.ReadAllBytes(wavFiles[0]).Length, BASSFlag.BASS_SAMPLE_FLOAT);
-                    var len = Bass.BASS_ChannelGetLength(stream);
-                    var totaltime = Bass.BASS_ChannelBytes2Seconds(stream, len); // the total time length
-                    Parser.Songs = new List<SongData>
-                    {
-                        new SongData()
-                    };
-                    Parser.Songs[0].Album = album;
-                    Parser.Songs[0].Artist = string.Join(", ", tracks[trackIndex].MixArtists);
-                    Parser.Songs[0].Name = string.Join(", ", tracks[trackIndex].MixNames);
-                    Parser.Songs[0].Length = (int)(totaltime * 1000);
-                    lblSongLength.Text = Parser.GetSongDuration(Parser.Songs[0].Length.ToString(CultureInfo.InvariantCulture));
-                    txtTime.Text = lblSongLength.Text;
-                    txtAlbum.Text = Parser.Songs[0].Album;
-                    txtArtist.Text = Parser.Songs[0].Artist;
-                    txtSong.Text = Parser.Songs[0].Name;
-
-
-                    Height = maxHeight;
-                    picPlayPause.Cursor = Cursors.Hand;
-                    picStop.Cursor = Cursors.Hand;
-                    await StartPlayback();
-                }
-                else
-                {
-                    MessageBox.Show("Failed to extract audio files from the XMA file, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    picWorking.Visible = false;
-                }
-
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("There was an unexpected error\nThe error says: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            xPackage.CloseIO();
-            picWorking.Visible = false;
-        }
-
-        private async Task ExtractPlayDJHero2(string file)
-        {
-            await loadDefaults();
-            picWorking.Visible = true;
-
-            var path = Application.StartupPath + "\\visualizer\\djhero\\";
-            Tools.DeleteFolder(path, true);
-            Directory.CreateDirectory(path);
-
-            var xPackage = new STFSPackage(file);
-            if (!xPackage.ParseSuccess)
-            {
-                MessageBox.Show("There was an error parsing that file\nTry again", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 picWorking.Visible = false;
                 return;
             }
-
-            var xml = path + "setlisting.xml";
-            var manifest = path + "manifest.xml";
-            var img = path + "albumart.img";
-            var fsb = path + "audio.fsb";
-            var xmaPath = path + "\\audio\\";
-            string dlcFolder = "";
-            List<DJHeroTrack> tracks = new List<DJHeroTrack>();
-            var album = xPackage.Header.Title_Display;
-
-            try
-            {
-                //extract manifest file first
-                var xFile = xPackage.GetFile("DLC.MANIFEST");
-                if (xFile != null)
-                {
-                    if (!xFile.ExtractToFile(manifest))
-                    {
-                        MessageBox.Show("Error extracting the Manifest file\nCan't play that file", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        xPackage.CloseIO();
-                        picWorking.Visible = false;
-                        return;
-                    }
-                }
-
-                using (StreamReader reader = new StreamReader(manifest))
-                {
-                    string pattern = @"<FolderLocation>DLC/([^/]+)/";
-                    string line;
-                    while ((line = reader.ReadLine()) != null)
-                    {
-                        // Check if the line contains <FolderLocation>
-                        if (line.Contains("<FolderLocation>"))
-                        {
-                            // Match the line with the regex pattern
-                            Match match = Regex.Match(line, pattern);
-                            if (match.Success)
-                            {
-                                dlcFolder = match.Groups[1].Value; // Group 1 contains the "e000002" part
-                                break; // Exit the loop as we've found the value
-                            }
-                        }
-                    }
-                }
-
-                //extract set listing XML file
-                xFile = xPackage.GetFile("DLC/" + dlcFolder + "/TrackListing.xml");
-                if (xFile != null)
-                {
-                    if (!xFile.ExtractToFile(xml))
-                    {
-                        MessageBox.Show("Error extracting the TrackListing.xml file\nCan't play that file", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        xPackage.CloseIO();
-                        picWorking.Visible = false;
-                        return;
-                    }
-                }
-
-                using (var reader = new StreamReader(xml, Encoding.GetEncoding("iso-8859-1")))
-                {
-                    // Load the XML file
-                    XDocument xmlDoc = XDocument.Load(reader);
-
-                    // Parse and extract data
-                    tracks = xmlDoc.Descendants("Track").Select(track => new DJHeroTrack
-                    {
-                        IDTag = track.Element("IDTag")?.Value,
-                        FolderLocation = track.Element("FolderLocation")?.Value,
-                        MixArtists = track.Elements("MixArtist")
-                                              .Select(artist => artist.Value.Replace("STR_DLC_", string.Empty))
-                                              .ToList(),
-                        MixNames = track.Elements("MixName")
-                                             .Select(name => name.Value.Replace("STR_DLC_", string.Empty))
-                                             .ToList()
-                    })
-                        .Where(item => item.IDTag != null && item.FolderLocation != null)
-                        .ToList();
-                }
-
-                var selector = new DJHeroTrackSelector(tracks);
-                selector.ShowDialog();
-                var trackIndex = selector.SelectedIndex;
-
-                if (trackIndex == -1)
-                {
-                    MessageBox.Show("Error selecting track to play, can't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    xPackage.CloseIO();
-                    picWorking.Visible = false;
-                    return;
-                }
-
-                //extract audio file
-                xFile = xPackage.GetFile(tracks[trackIndex].FolderLocation + "/DJ.fsb");
-                if (xFile != null)
-                {
-                    if (!xFile.ExtractToFile(fsb))
-                    {
-                        MessageBox.Show("Error extracting the audio file, can't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        xPackage.CloseIO();
-                        picWorking.Visible = false;
-                        return;
-                    }
-                }
-                xPackage.CloseIO();
-
-                if (!Tools.XMASH(fsb))
-                {
-                    MessageBox.Show("Error extracting XMA files from the FSB container, can't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    picWorking.Visible = false;
-                    return;
-                }
-
-                var XMAs = Directory.GetFiles(path, "*.xma", SearchOption.TopDirectoryOnly);
-                if (XMAs.Count() == 0)
-                {
-                    MessageBox.Show("Error extracting XMA files from the FSB container, can't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    picWorking.Visible = false;
-                    return;
-                }
-
-                foreach (var xma in XMAs)
-                {
-                    if (!Tools.toWAV(xma))
-                    {
-                        MessageBox.Show("Failed to convert XMA file to WAV - can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                        Tools.DeleteFile(path + "\\towav.exe");
-                        picWorking.Visible = false;
-                        return;
-                    }
-                }
-                Tools.DeleteFile(path + "\\xmash.exe");
-
-                foreach (var xma in XMAs)
-                {
-                    Tools.DeleteFile(xma);
-                }
-
-                var WAVs = Directory.GetFiles(path, "*.wav", SearchOption.TopDirectoryOnly);
-                foreach (var wav in WAVs)
-                {
-                    if (wav.Contains("1_1.wav"))
-                    {
-                        File.Move(wav, path + "vocals.wav");
-                    }
-                    else if (wav.Contains("1_2.wav"))
-                    {
-                        File.Move(wav, path + "backing.wav");
-                    }
-                    else if (wav.Contains("1_3.wav"))
-                    {
-                        File.Move(wav, path + "crowd.wav");
-                    }
-                }
-
-                wavFiles = Directory.GetFiles(path, "*.wav");
-                if (wavFiles.Any())
-                {
-                    isWAV = true;
-                    isMP3 = false;
-                    isOgg = false;
-                    isOpus = false;
-                    isM4A = false;
-
-                    //the metadata doesn't contain song data, let's get it from the mp3 files
-                    InitBass();
-                    var stream = Bass.BASS_StreamCreateFile(wavFiles[0], 0L, File.ReadAllBytes(wavFiles[0]).Length, BASSFlag.BASS_SAMPLE_FLOAT);
-                    var len = Bass.BASS_ChannelGetLength(stream);
-                    var totaltime = Bass.BASS_ChannelBytes2Seconds(stream, len); // the total time length
-                    Parser.Songs = new List<SongData>
-                    {
-                        new SongData()
-                    };
-                    Parser.Songs[0].Album = album;
-                    Parser.Songs[0].Artist = string.Join(", ", tracks[trackIndex].MixArtists);
-                    Parser.Songs[0].Name = string.Join(", ", tracks[trackIndex].MixNames);
-                    Parser.Songs[0].Length = (int)(totaltime * 1000);
-                    lblSongLength.Text = Parser.GetSongDuration(Parser.Songs[0].Length.ToString(CultureInfo.InvariantCulture));
-                    txtTime.Text = lblSongLength.Text;
-                    txtAlbum.Text = Parser.Songs[0].Album;
-                    txtArtist.Text = Parser.Songs[0].Artist;
-                    txtSong.Text = Parser.Songs[0].Name;
-
-                    Height = maxHeight;
-                    picPlayPause.Cursor = Cursors.Hand;
-                    picStop.Cursor = Cursors.Hand;
-                    await StartPlayback();
-                }
-                else
-                {
-                    MessageBox.Show("Failed to extract audio files from the XMA file, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    picWorking.Visible = false;
-                }
-
-            }
             catch (Exception ex)
             {
                 MessageBox.Show("There was an unexpected error\nThe error says: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             xPackage.CloseIO();
             picWorking.Visible = false;
-        }
-          
-        private async Task loadPS4Files(string file)
+        }               
+
+        private async Task loadPS4Files(
+            string file, bool resetSong = true)
         {
-            await loadDefaults();
+            if (resetSong)
+            {
+                await loadDefaults().ConfigureAwait(true);
+            }
 
             var dtaBytes = File.ReadAllBytes(file);
             using (MemoryStream ms = new MemoryStream(dtaBytes))
@@ -1597,6 +2182,7 @@ namespace Nautilus
                 Parser = new DTAParser();
                 Parser.Songs = new List<SongData>();
                 var song = new SongData();
+                song.Initialize();
                 song.SongId = (int)songData.SongId;
                 song.GameVersion = songData.Version;
                 song.PreviewStart = (int)songData.PreviewStart;
@@ -1625,44 +2211,79 @@ namespace Nautilus
 
             loadDTA();
 
-            var art = file.Replace(".songdta_ps4", ".png_ps4");
-            if (File.Exists(art))
+            var basePath = Path.Combine(
+    Path.GetDirectoryName(file),
+    Path.GetFileNameWithoutExtension(file));
+
+            // Artwork
+            var art = new[]
+            {
+    basePath + ".png_ps4",
+    basePath + ".png",
+    basePath + ".jpg"
+}.FirstOrDefault(File.Exists);
+
+            if (!string.IsNullOrEmpty(art))
             {
                 getImage(art);
             }
 
-            var rb4midi = file.Replace(".songdta_ps4", ".rbmid_ps4");
-            var rb3midi = rb4midi.Replace(".rbmid_ps4", ".mid");
-            if (File.Exists(rb4midi))
+            // MIDI and lyrics
+            var rb4midi = basePath + ".rbmid_ps4";
+
+            var rb3midi = Path.Combine(
+                GetSongWorkFolder(), "notes.mid");
+
+            try
             {
-                using (var inStream = File.OpenRead(rb4midi))
+                if (File.Exists(rb4midi))
                 {
-                    var rb4mid = RBMidReader.ReadStream(inStream);
-
-                    if (rb4mid != null)
+                    using (var input = File.OpenRead(rb4midi))
                     {
-                        var rb3mid = RBMidConverter.ToMid(rb4mid);
+                        var rb4mid = RBMidReader.ReadStream(input);
 
-                        if (rb3mid != null)
+                        if (rb4mid != null)
                         {
-                            using (var outStream = File.Create(rb3midi))
+                            var rb3mid = RBMidConverter.ToMid(rb4mid);
+
+                            if (rb3mid != null)
                             {
-                                MidiFileWriter.WriteSMF(rb3mid, outStream);
+                                using (var output = File.Create(rb3midi))
+                                {
+                                    MidiFileWriter.WriteSMF(rb3mid, output);
+                                }
                             }
                         }
-                    }                    
+                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(
+                    "RB4 MIDI conversion: " + ex.Message);
+            }
 
-                if (File.Exists(rb3midi))
+            // Fall back to an existing standard MIDI.
+            if (!HasMidiHeader(rb3midi))
+            {
+                var existingMidi = basePath + ".mid";
+
+                if (HasMidiHeader(existingMidi))
                 {
-                    ReadMidi(rb3midi);
+                    File.Copy(existingMidi, rb3midi, true);
                 }
             }
 
-            var mogg = file.Replace(".songdta_ps4", ".mogg");
-            var moggDTA = mogg.Replace(".mogg", ".mogg.dta");
+            ReadOptionalRockBandMidi(rb3midi);
+            var mogg = basePath + ".mogg";
+            var moggDTA = basePath + ".mogg.dta";
 
-            if (!File.Exists(mogg) || !File.Exists(moggDTA)) return;
+            if (!File.Exists(mogg) || !File.Exists(moggDTA))
+            {
+                picPlayPause.Cursor = Cursors.No;
+                picStop.Cursor = Cursors.No;
+                return;
+            }
 
             var sr = new StreamReader(moggDTA);
             try
@@ -1783,156 +2404,523 @@ namespace Nautilus
             }
             sr.Dispose();
 
-            if (!nautilus3.DecM(File.ReadAllBytes(mogg), false, false, DecryptMode.ToMemory)) return;
+            if (!nautilus3.DecM(
+                File.ReadAllBytes(mogg),
+                false, false, DecryptMode.ToMemory) ||
+            nautilus3.PlayingSongOggData == null ||
+            nautilus3.PlayingSongOggData.Length == 0)
+            {
+                nautilus3.PlayingSongOggData = null;
+
+                throw new InvalidDataException(
+                    "Unable to process RB4 audio.");
+            }
+
             Height = maxHeight;
-            picPlayPause.Cursor = Cursors.Hand;
-            picStop.Cursor = Cursors.Hand;
+
             updatePlaybackInstruments();
-            await StartPlayback();
+
+            await ProcessAudio().ConfigureAwait(true);
         }
 
-        private async Task ExtractBandFuse(string file)
+        private bool ExtractBandFuseAssets(STFSPackage container, string temp)
         {
-            await loadDefaults();
+            var songsFolder = container.GetFolder("songs");
 
-            var visualizer = Application.StartupPath + "\\visualizer\\";
-            Tools.DeleteFolder(visualizer, true);//clean up before starting with new song
-            Directory.CreateDirectory(visualizer);
-            var extracted_path = visualizer + "temp\\";
-            if (!Directory.Exists(extracted_path))
-            {
-                Directory.CreateDirectory(extracted_path);
-            }
-           
-            var songFuse = Application.StartupPath + "\\bin\\songfuse.exe";
-            if (!File.Exists(songFuse))
-            {
-                MessageBox.Show("Could not find songfuse.exe in the \\bin\\ folder, can't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
+            if (songsFolder == null)
+                return false;
 
-            var package = new STFSPackage(file);            
-            if (!package.ExtractPayload(extracted_path, true, false))
-            {
-                MessageBox.Show("Failed to extract file contents, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                package.CloseIO();
-                return;
-            }
-            var header = package.Header.Description;
-            package.CloseIO();
-           
-            isBandFuse = true;
-            var index = header.IndexOf(" - ");
+            var artistFolder = songsFolder.xGetFolders()
+                .FirstOrDefault();
 
-            Parser = new DTAParser();
-            SongData song = new SongData();
-            song.Name = header.Substring(0, index).Trim();
-            song.Artist = header.Substring(index + 3, header.Length - (index + 3)).Trim();
-            song.ChartAuthor = "BandFuse";
-            txtArtist.Text = song.Artist;
-            songArtist = song.Artist;
-            txtSong.Text = song.Name;
-            Parser.Songs = new List<SongData> { song };
-            
-            var art = extracted_path + "album.png";
-            var xpr = Directory.GetFiles(extracted_path, "*.xpr", SearchOption.AllDirectories);
-            if (xpr.Count() > 0)
+            if (artistFolder == null)
+                return false;
+
+            var songFolder = artistFolder.xGetFolders()
+                .FirstOrDefault();
+
+            if (songFolder == null)
+                return false;
+
+            // Extract chart and album artwork
+            foreach (var file in songFolder.xGetFiles())
             {
-                if (!Tools.ConvertBandFuse("texture", xpr[0], art))
+                switch (file.Name.ToLowerInvariant())
                 {
-                    MessageBox.Show("Failed to convert album art texture", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                    case "fused.rif":
+                        file.ExtractToFile(
+                            Path.Combine(temp, "fused.rif"));
+                        break;
+
+                    case "album.xpr":
+                        file.ExtractToFile(
+                            Path.Combine(temp, "album.xpr"));
+                        break;
                 }
-                else
+            }
+
+            // Map original stem folders to cPlayer filenames
+            var stemNames = new Dictionary<string, string>(
+                StringComparer.OrdinalIgnoreCase)
+                {
+                    { "back",  "backing.clt" },
+                    { "bass",  "bass.clt" },
+                    { "drums", "drums.clt" },
+                    { "gtr1",  "guitar_1.clt" },
+                    { "gtr2",  "guitar_2.clt" },
+                    { "vox",   "vocals.clt" }
+                };
+
+            foreach (var folder in songFolder.xGetFolders())
+            {
+                if (folder.Name.Equals("gamestems",
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var stemFolder in folder.xGetFolders())
+                    {
+                        string outputName;
+
+                        if (!stemNames.TryGetValue(
+                            stemFolder.Name, out outputName))
+                            continue;
+
+                        foreach (var file in stemFolder.xGetFiles())
+                        {
+                            if (!file.Name.Equals("audio.clt",
+                                StringComparison.OrdinalIgnoreCase))
+                                continue;
+
+                            file.ExtractToFile(
+                                Path.Combine(temp, outputName));
+
+                            break;
+                        }
+                    }
+                }
+            }
+
+            return File.Exists(Path.Combine(temp, "fused.rif")) &&
+                   Directory.GetFiles(temp, "*.clt").Any();
+        }
+
+        private static int BandFuseDifficulty(int intensity)
+        {
+            intensity = Math.Max(0, Math.Min(5, intensity));
+
+            return (int)Math.Round(intensity * 7.0 / 5.0);
+        }
+
+        private async Task ExtractBandFuse(STFSPackage package)
+        {
+            try
+            {
+                string workspace;
+
+                try
+                {
+                    await loadDefaults().ConfigureAwait(true);
+
+                    picWorking.Visible = true;
+
+                    workspace =
+                        CreateSongWorkSubfolder("bandfuse");
+
+                    if (!package.ParseSuccess ||
+                        package.Header.TitleID != 1296435155u)
+                    {
+                        throw new InvalidDataException(
+                            "Invalid BandFuse package.");
+                    }
+
+                    if (!ExtractBandFuseAssets(package, workspace))
+                    {
+                        throw new InvalidDataException(
+                            "Unable to extract BandFuse assets.");
+                    }
+                }
+                finally
+                {
+                    package.CloseIO();
+                }
+
+                var rif = Path.Combine(workspace, "fused.rif");
+
+                var bf = BandFuseConverter.ReadSongMetadata(rif);
+
+                if (bf == null)
+                {
+                    throw new InvalidDataException(
+                        "Unable to read BandFuse metadata.");
+                }
+
+                var song = new SongData();
+                song.Initialize();
+
+                song.Name = bf.Title;
+                song.Artist = bf.Artist;
+                song.ChartAuthor = "Realta Entertainment";
+                song.Album = bf.Album;
+                song.YearReleased = bf.Year;
+                song.Length = bf.LengthMs;
+                song.PreviewStart = 30000;
+                song.Multitrack = true;
+
+                song.GuitarDiff = BandFuseDifficulty(
+                    (int)bf.GuitarIntensity);
+
+                song.BassDiff = BandFuseDifficulty(
+                    (int)bf.BassIntensity);
+
+                song.VocalsDiff = BandFuseDifficulty(
+                    (int)bf.VoxIntensity);
+
+                song.Genre = string.Join(" | ",
+                    (bf.Genres ?? Array.Empty<string>())
+                    .Select(g =>
+                        CultureInfo.InvariantCulture.TextInfo.ToTitleCase(
+                            g.ToLowerInvariant()
+                             .Replace("tags", "")
+                             .Replace("tag", "")
+                             .Replace("genres", "")
+                             .Replace(".", "")
+                             .Trim()))
+                    .Where(g => !string.IsNullOrWhiteSpace(g))
+                    .Distinct());
+
+                Parser.Songs = new List<SongData> { song };
+
+                var midi = Path.Combine(workspace, "notes.mid");
+
+                cltFiles = Directory.GetFiles(workspace, "*.clt");
+
+                if (!cltFiles.Any())
+                {
+                    throw new InvalidDataException(
+                        "No BandFuse audio files found.");
+                }
+
+                // Prepare reusable audio factories and vocal MIDI.
+                bandFuseFactories = await Task.Run(() =>
+                {
+                    var factories = cltFiles.ToDictionary(
+                        f => f,
+                        f => BandFuseAudio.PrepareStreamFactory(f),
+                        StringComparer.OrdinalIgnoreCase);
+
+                    BandFuseConverter.ConvertBandFuseMidi(
+                        rif, midi, 0);
+
+                    return factories;
+
+                }).ConfigureAwait(true);
+
+                isBandFuse = true;
+
+                song.ChannelsDrums = File.Exists(
+                    Path.Combine(workspace, "drums.clt")) ? 2 : 0;
+
+                song.ChannelsBass = File.Exists(
+                    Path.Combine(workspace, "bass.clt")) ? 2 : 0;
+
+                song.ChannelsGuitar = File.Exists(
+                    Path.Combine(workspace, "guitar_1.clt")) ? 2 : 0;
+
+                song.ChannelsKeys = File.Exists(
+                    Path.Combine(workspace, "guitar_2.clt")) ? 2 : 0;
+
+                song.ChannelsVocals = File.Exists(
+                    Path.Combine(workspace, "vocals.clt")) ? 2 : 0;
+
+                ReadOptionalGameLyrics(song, midi);
+
+                loadDTA();
+
+                var xpr = Path.Combine(workspace, "album.xpr");
+                var art = Path.Combine(workspace, "album.png");
+
+                if (File.Exists(xpr) &&
+                    GameTexture.ConvertToPng(xpr, art))
                 {
                     getImage(art);
                 }
-            }
+                else
+                {
+                    await DownloadAlbumArt(new ArtworkRequest
+                    {
+                        Album = song.Album,
+                        TrackTitle = song.Name,
+                        Artist = song.Artist,
+                        ReleaseYear = song.YearReleased
+                    }).ConfigureAwait(true);
+                }
 
-            cltFiles = Directory.GetFiles(extracted_path, "*.clt", SearchOption.AllDirectories);
-            if (!cltFiles.Any())
+                Height = maxHeight;
+                picPlayPause.Cursor = Cursors.Hand;
+                picStop.Cursor = Cursors.Hand;
+
+                if (picAutoPlay.Tag.ToString() == "autoplay" ||
+                    exportBandFuseAudio.Checked)
+                {
+                    await StartPlayback().ConfigureAwait(true);
+                }
+            }
+            catch
             {
-                MessageBox.Show("No audio files found to decrypt, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                StopPlayback();
+
+                bandFuseFactories.Clear();
+
+                ClearSongWorkFolder();
+
                 isBandFuse = false;
-                return;
+
+                picPlayPause.Cursor = Cursors.No;
+                picStop.Cursor = Cursors.No;
+
+                throw;
+            }
+            finally
+            {
+                picWorking.Visible = false;
+            }
+        }
+
+        private async Task PlayFNFFolder(
+            string input, bool resetSong = true)
+        {
+            if (resetSong)
+            {
+                await loadDefaults().ConfigureAwait(true);
             }
 
             picWorking.Visible = true;
-            bandFuseWorker.RunWorkerAsync();
-        }
 
-        private async Task PlayFNFFolder(string filename)
-        {
-            await loadDefaults();
-            Parser.ReadFNFFile(filename);
-            loadDTA();
+            try
+            {
+                var folder = Directory.Exists(input)
+                    ? input
+                    : Path.GetDirectoryName(input);
 
-            var default_art = Application.StartupPath + "\\res\\fnf.png";
-            var albumPNG = Path.GetDirectoryName(filename) + "\\album.png";
-            var albumJPG = Path.GetDirectoryName(filename) + "\\album.jpg";
-            if (File.Exists(albumPNG))
-            {
-                getImage(albumPNG);
-            }
-            else if (File.Exists(albumJPG))
-            {
-                getImage(albumJPG);
-            }
-            else if (File.Exists(default_art))
-            {
-                getImage(default_art);
-            }
-            Invalidate();
+                var fnf = Path.Combine(folder, "song.fnf");
+                var ini = Path.Combine(folder, "song.ini");
 
-            opusFiles = Directory.GetFiles(Path.GetDirectoryName(filename), "*.opus", SearchOption.TopDirectoryOnly);
-            oggFiles = Directory.GetFiles(Path.GetDirectoryName(filename), "*.ogg", SearchOption.TopDirectoryOnly);
-            if (!opusFiles.Any() && !oggFiles.Any())
-            {
-                MessageBox.Show("Did not find any audio files in that folder, can't play that song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
+                // Prefer the dedicated Fortnite metadata.
+                var metadata = File.Exists(fnf) ? fnf : ini;
 
-            isFNF = true;
-            isMP3 = false;
-            isOpus = opusFiles.Any();
-            isWAV = false;
-            isOgg = oggFiles.Any() && !isOpus;
-            isM4A = false;
-            Height = maxHeight;
-            picPlayPause.Cursor = Cursors.Hand;
-            picStop.Cursor = Cursors.Hand;
-            await StartPlayback();
+                if (!File.Exists(metadata) ||
+                    !Parser.ReadINIFile(metadata) ||
+                    !Parser.Songs.Any())
+                {
+                    throw new InvalidDataException(
+                        "Could not read Fortnite song metadata.");
+                }
+
+                var song = Parser.Songs[0];
+
+                isFNF = true;
+
+                // Find the original multichannel M4A.
+                var m4aFiles = Directory.GetFiles(folder, "*.m4a")
+                    .Where(f => !Path.GetFileName(f).Equals(
+                        "preview.m4a",
+                        StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+
+                var m4a = m4aFiles.FirstOrDefault(f =>
+                    Path.GetFileNameWithoutExtension(f).Equals(
+                        song.ShortName,
+                        StringComparison.OrdinalIgnoreCase))
+                    ?? m4aFiles.FirstOrDefault();
+
+                // Respect an explicitly supplied M4A file.
+                if (File.Exists(input) &&
+                    Path.GetExtension(input).Equals(
+                        ".m4a", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (Path.GetFileName(input).Equals(
+                        "preview.m4a",
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidDataException(
+                            "Please select the full song, not its preview.");
+                    }
+
+                    m4a = input;
+                }
+
+                if (!string.IsNullOrEmpty(m4a))
+                {
+                    var output = Path.Combine(
+                        GetSongWorkFolder(), "audio.fogg");
+
+                    var timer = Stopwatch.StartNew();
+
+                    var result = await Task.Run(() => FortniteOpusRemuxer.Convert(m4a, output)).ConfigureAwait(true);
+
+                    Debug.WriteLine(
+                        "Fortnite audio remux: " +
+                        timer.ElapsedMilliseconds + " ms");
+
+                    if (result.Channels != 10 ||
+                        !ConfigureFortniteAudio(output))
+                    {
+                        throw new InvalidDataException(
+                            "Invalid Fortnite multichannel audio.");
+                    }
+                }
+                else
+                {
+                    var files = FindLooseAudioFiles(folder);
+
+                    if (files.Length == 0)
+                    {
+                        throw new FileNotFoundException(
+                            "No supported Fortnite audio found.");
+                    }
+
+                    var combined = files.FirstOrDefault(f =>
+                        Path.GetFileNameWithoutExtension(f).Equals(
+                            song.ShortName,
+                            StringComparison.OrdinalIgnoreCase));
+
+                    combined = combined ?? files.FirstOrDefault(f =>
+                        Path.GetFileNameWithoutExtension(f).Equals(
+                            "song", StringComparison.OrdinalIgnoreCase));
+
+                    combined = combined ??
+                        (files.Length == 1 ? files[0] : null);
+
+                    if (combined == null ||
+                        !ConfigureFortniteAudio(combined))
+                    {
+                        ConfigureLooseAudioFiles(files);
+                    }
+                }
+
+                if (song.PreviewStart == 0)
+                {
+                    song.PreviewStart = 30000;
+                }
+
+                loadDTA();
+
+                // Album artwork.
+                var png = Path.Combine(folder, "album.png");
+                var jpg = Path.Combine(folder, "album.jpg");
+                var defaultArt = Path.Combine(
+                    Application.StartupPath, "res", "fnf.png");
+
+                if (File.Exists(png))
+                {
+                    getImage(png);
+                }
+                else if (File.Exists(jpg))
+                {
+                    getImage(jpg);
+                }
+                else if (File.Exists(defaultArt))
+                {
+                    getImage(defaultArt);
+                }
+
+                // Read synchronized lyrics.
+                var midi = Path.Combine(folder, "notes.mid");
+
+                if (!File.Exists(midi) &&
+                    !string.IsNullOrEmpty(song.ShortName))
+                {
+                    midi = Path.Combine(
+                        folder, song.ShortName + ".mid");
+                }
+
+                if (File.Exists(midi))
+                {
+                    try
+                    {
+                        MIDITools.Initialize(true);
+
+                        if (MIDITools.ReadMIDIFile(midi, 170, true))
+                        {
+                            song.BPM = MIDITools.MIDIInfo.AverageBPM;
+
+                            lblLyrics.Visible =
+                                MIDITools.LyricsVocals.Lyrics.Any() &&
+                                MIDITools.PhrasesVocals.Phrases.Any();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine(
+                            "Fortnite MIDI error: " + ex);
+
+                        lblLyrics.Visible = false;
+                    }
+                }
+
+                PrepareSongVideo(folder);
+                Height = maxHeight;
+                picPlayPause.Cursor = Cursors.Hand;
+                picStop.Cursor = Cursors.Hand;
+
+                await StartPlayback().ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "Error loading Fortnite Festival song:\n\n" +
+                    ex.Message,
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+
+                StopPlayback();
+            }
+            finally
+            {
+                picWorking.Visible = false;
+            }
         }
 
         private async Task ExtractPowerGig(string file)
         {
-            await loadDefaults();           
+            await loadDefaults().ConfigureAwait(true);
 
-            var visualizer = Application.StartupPath + "\\visualizer\\";
-            if (!Directory.Exists(visualizer))
-            {
-                Directory.CreateDirectory(visualizer);
-            }
-            var extracted_path = visualizer + "temp\\";
-            if (!Directory.Exists(extracted_path))
-            {
-                Directory.CreateDirectory(extracted_path);
-            }
-            var onyx_dir = Application.StartupPath + "\\bin\\onyx\\";
-            if (!Directory.Exists(onyx_dir))
-            {
-                Directory.CreateDirectory(onyx_dir);
-                if (MessageBox.Show("These Power Gig files are encrypted!\nIn order to extract and decrypt the contents we need to rely on the more powerful tool Onyx\nPlease download 'Onyx CLI' (the command line interface version) and copy the contents into the onyx subfolder I created in the \\bin\\ folder, then click OK to proceed", Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
-                {
-                    return;
-                }
-            }
-            var onyx = onyx_dir + "onyx.exe";
+            var onyx_dir = Path.Combine(
+                Application.StartupPath, "bin", "onyx");
+
+            var onyx = Path.Combine(onyx_dir, "onyx.exe");
+
             if (!File.Exists(onyx))
             {
-                MessageBox.Show("Could not find Onyx.exe in the \\bin\\onyx\\ folder, can't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                Directory.CreateDirectory(onyx_dir);
+
+                var result = MessageBox.Show(
+                    "Playing encrypted Power Gig DLC requires Onyx CLI.\n\n" +
+                    "Due to its size, Onyx is not included with Nautilus.\n\n" +
+                    "Download the Windows onyx-command-line ZIP and extract " +
+                    "its contents into:\n\n" +
+                    onyx_dir + "\n\n" +
+                    "Make sure onyx.exe is directly inside that folder, " +
+                    "then load your Power Gig file again.\n\n" +
+                    "Would you like to open the Onyx download page?",
+                    Text,
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Information);
+
+                if (result == DialogResult.Yes)
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "https://github.com/mtolly/onyx/releases/latest",
+                        UseShellExecute = true
+                    });
+                }
+
                 return;
             }
 
+            var extracted_path =
+                CreateSongWorkSubfolder("powergig_extracted") + "\\";
             var package = new STFSPackage(file);
             if (!package.ExtractPayload(extracted_path, true, false))
             {
@@ -1959,265 +2947,816 @@ namespace Nautilus
                 return;
             }
 
-            await ExtractXMA(XML);
-        }        
-
-        private async Task ExtractXMA(string xml)
-        {
-
-            XML_PATH = xml;
-            var XMAs = Directory.GetFiles(Path.GetDirectoryName(XML_PATH), "*.xma", SearchOption.TopDirectoryOnly);
-            var ogXMA = XMAs[0];//XML_PATH.Replace(".xml", "_all.xma");
-
-            await loadDefaults();
-            Parser.ReadXMLFile(XML_PATH);
-            loadDTA();
-
-            var midi = XML_PATH.Replace(".xml", ".mid");
-            if (File.Exists(midi))
-            {
-                ReadMidi(midi);
-            }
-            var visualizer = Application.StartupPath + "\\visualizer\\";
-            if (!Directory.Exists(visualizer))
-            {
-                Directory.CreateDirectory(visualizer);
-            }
-            XMA_EXT_PATH = visualizer + (string.IsNullOrEmpty(Parser.Songs[0].InternalName) ? "temp" : Parser.Songs[0].InternalName);
-            if (!Directory.Exists(XMA_EXT_PATH))
-            {
-                Directory.CreateDirectory(XMA_EXT_PATH);
-            }
-            XMA_PATH = XMA_EXT_PATH + "\\" + Path.GetFileNameWithoutExtension(XML_PATH) + "_all.xma";
-
-            var default_art = Application.StartupPath + "\\res\\powergig.jpg";
-            var albumPNG = Path.GetDirectoryName(XML_PATH) + "\\album.png";
-            var albumJPG = Path.GetDirectoryName(XML_PATH) + "\\album.jpg";
-            if (File.Exists(albumPNG))
-            {
-                getImage(albumPNG);
-            }
-            else if (File.Exists(albumJPG))
-            {
-                getImage(albumJPG);
-            }
-            else if (File.Exists(default_art))
-            {
-                getImage(default_art);
-            }
-            Invalidate();
-
-            if (!File.Exists(ogXMA))
-            {
-                MessageBox.Show("Expected XMA file '" + Path.GetFileName(ogXMA) + "' not found, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-
-            File.Copy(ogXMA, XMA_PATH, true);            
-
-            picWorking.Visible = true;
-            powerGigWorker.RunWorkerAsync();
+            await ExtractXMA(XML, false).ConfigureAwait(true);
         }
 
-        private async Task PlayGHWTDEFolder()
+        private async Task ExtractXMA(
+    string xml, bool resetSong = true)
         {
-            await loadDefaults();
-            Parser.ReadGHWTDEFile(GHWTDE_INI_PATH);
-            loadDTA();
-            isGHWTDE = true;
-
-            var default_art = Application.StartupPath + "\\res\\ghwtde.png";
-            var albumPNG = Path.GetDirectoryName(GHWTDE_INI_PATH) + "\\Content\\album.png";
-            var albumJPG = Path.GetDirectoryName(GHWTDE_INI_PATH) + "\\Content\\album.jpg";
-
-            if (File.Exists(albumPNG))
+            if (resetSong)
             {
-                getImage(albumPNG);
-            }
-            else if (File.Exists(albumJPG))
-            {
-                getImage(albumJPG);
-            }
-            else if (File.Exists(default_art))
-            {
-                getImage(default_art);
-            }
-            Invalidate();
-
-            var visualizer = Application.StartupPath + "\\visualizer\\";
-            if (!Directory.Exists(visualizer))
-            {
-                Directory.CreateDirectory(visualizer);
-            }
-            GHWTDE_EXT_PATH = visualizer + (string.IsNullOrEmpty(Parser.Songs[0].InternalName) ? "temp" : Parser.Songs[0].InternalName);
-            if (!Directory.Exists(GHWTDE_EXT_PATH))
-            {
-                Directory.CreateDirectory(GHWTDE_EXT_PATH);
+                await loadDefaults().ConfigureAwait(true);
             }
 
             picWorking.Visible = true;
-            ghwtdeWorker.RunWorkerAsync();            
-        }        
 
-        private void ExtractFSBAudio(string fsb, long offset, int spacer, string mp3)
-        {
-            byte[] mp3_data;
-            const int frame = 384;//size of each frame of audio
-            
-            using (var ms = new MemoryStream(File.ReadAllBytes(fsb)))
+            try
             {
-                using (var br = new BinaryReader(ms))
+                if (string.IsNullOrWhiteSpace(xml) ||
+                    !File.Exists(xml))
                 {
-                    br.BaseStream.Seek(offset, SeekOrigin.Begin);
-                    while (br.BaseStream.Position < br.BaseStream.Length)
-                    {
-                        mp3_data = br.ReadBytes(frame);
-                        br.BaseStream.Seek(spacer, SeekOrigin.Current);
+                    throw new FileNotFoundException(
+                        "Power Gig XML not found.");
+                }
 
-                        using (var bw = new BinaryWriter(new FileStream(mp3, FileMode.Append)))
-                        {
-                            bw.Write(mp3_data);
-                        }
-                    }
-                }
-            }
-        }
+                xml = Path.GetFullPath(xml);
 
-        private async Task loadCON(string con)
-        {
-            var albumart = "";
-            var midi = "";
-            Tools.DeleteFolder(Application.StartupPath + "\\visualizer", true);
-            Directory.CreateDirectory(Application.StartupPath + "\\visualizer");
-            sCON = con;
-            await loadDefaults();
-            picWorking.Visible = true;
-            if (con != "")
-            {
-                if (!Parser.ExtractDTA(con))
+                if (!Parser.ReadXMLFile(xml) ||
+                    Parser.Songs == null ||
+                    !Parser.Songs.Any())
                 {
-                    MessageBox.Show("Something went wrong extracting the songs.dta file", Text,MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    picWorking.Visible = false;
-                    return;
+                    throw new InvalidDataException(
+                        "Unable to read Power Gig metadata.");
                 }
-                if (!Parser.ReadDTA(Parser.DTA) || !Parser.Songs.Any())
+
+                var song = Parser.Songs[0];
+
+                powerGigAudioPath = GetPowerGigAudioPath(xml);
+
+                if (!File.Exists(powerGigAudioPath))
                 {
-                    MessageBox.Show("Something went wrong reading the songs.dta file", Text,MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    picWorking.Visible = false;
-                    return;
+                    throw new FileNotFoundException(
+                        "Power Gig XMA audio not found.");
                 }
-                if (Parser.Songs.Count > 1)
+
+                song.FilePath = powerGigAudioPath;
+
+                // Validate native XMA decoding.
+                InitBass();
+
+                var stream = BASS_VGMSTREAM_StreamCreate(
+                    powerGigAudioPath,
+                    BASSFlag.BASS_STREAM_DECODE |
+                    BASSFlag.BASS_SAMPLE_FLOAT);
+
+                if (stream == 0)
                 {
-                    MessageBox.Show("It looks like this is a pack...\nWhat were you expecting me to do with this?\nTry a single song, please",Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    picWorking.Visible = false;
-                    return;
+                    throw new InvalidDataException(
+                        "Unable to open Power Gig audio: " +
+                        Bass.BASS_ErrorGetCode());
                 }
-                loadDTA();
-                var xPackage = new STFSPackage(con);
-                if (!xPackage.ParseSuccess)
-                {
-                    MessageBox.Show("There was an error parsing that file\nTry again", Text,MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
-                isTBRBDLC = xPackage.Header.TitleID == 0x454108B1 || xPackage.Header.TitleID == (uint)4294838225 || xPackage.Header.Description.ToLowerInvariant().Contains("beatles") ||
-                xPackage.Header.Description.ToLowerInvariant().Contains("tbrb") || xPackage.Header.Title_Display.ToLowerInvariant().Contains("beatles") ||
-                xPackage.Header.Title_Display.ToLowerInvariant().Contains("tbrb") || xPackage.Header.Title_Package.ToLowerInvariant().Contains("beatles") ||
-                xPackage.Header.Title_Package.ToLowerInvariant().Contains("tbrb") || Parser.Songs[0].Source.Equals("beatles");
-                isGDRBDLC = xPackage.Header.TitleID == 0x454108E7;
-                if (isTBRBDLC && string.IsNullOrEmpty(Parser.Songs[0].Artist.Trim()))
-                {
-                    txtArtist.Text = "The Beatles";
-                    songArtist = "The Beatles";
-                }
-                if (isGDRBDLC && string.IsNullOrEmpty(Parser.Songs[0].Artist.Trim()))
-                {
-                    txtArtist.Text = "Green Day";
-                    songArtist = "Green Day";
-                }
-                var songname = Parser.Songs[0].InternalName;
-                //set file path for later use in saving image
+
                 try
                 {
-                    var xFile = xPackage.GetFile("songs/" + songname + "/" + songname + ".mid");
-                    if (xFile != null)
+                    var info = Bass.BASS_ChannelGetInfo(stream);
+
+                    if (info != null)
                     {
-                        midi = Application.StartupPath + "\\visualizer\\" + songname + ".mid";
-                        Tools.DeleteFile(midi);
-                        if (!xFile.ExtractToFile(midi))
+                        song.ChannelsTotal = info.chans;
+                    }
+
+                    var bytes = Bass.BASS_ChannelGetLength(stream);
+
+                    if (bytes > 0)
+                    {
+                        song.Length = (int)Math.Round(
+                            Bass.BASS_ChannelBytes2Seconds(
+                                stream, bytes) * 1000.0);
+                    }
+                }
+                finally
+                {
+                    Bass.BASS_StreamFree(stream);
+                }
+
+                var folder = Path.GetDirectoryName(xml);
+
+                var workspace =
+                    CreateSongWorkSubfolder("powergig_prepared");
+
+                // Optional MIDI conversion.
+                var sourceMidi = Path.ChangeExtension(xml, ".mid");
+                var outputMidi = Path.Combine(workspace, "notes.mid");
+
+                try
+                {
+                    if (File.Exists(sourceMidi))
+                    {
+                        var inputMidi = Path.Combine(
+                            workspace, "source.mid");
+
+                        File.Copy(sourceMidi, inputMidi, true);
+
+                        var converted = await Task.Run(() =>
+                            PowerGigConverter.ConvertPowerGigMidi(
+                                inputMidi, outputMidi, xml))
+                            .ConfigureAwait(true);
+
+                        if (!converted)
                         {
-                            midi = "";
+                            Tools.DeleteFile(outputMidi);
                         }
-                    }
-                    xFile = xPackage.GetFile("songs/" + songname + "/gen/" + songname + "_keep.png_xbox");
-                    if (xFile != null)
-                    {
-                        albumart = Application.StartupPath + "\\visualizer\\" + songname + "_keep.png_xbox";
-                        Tools.DeleteFile(albumart);
-                        if (!xFile.ExtractToFile(albumart))
-                        {
-                            albumart = "";
-                        }
-                    }
-                    /*
-                    var HMX_Sources = new List<string>
-                    {
-                        "rb1","acdc","rb2","rb3","rb1_dlc","rb2_dlc","rb3_dlc","rb4","rb4_dlc",
-                        "greenday","gdrb","lego","beatles","tbrb"
-                    };
-                    //check if the song is a GHtoRB3 or a HMX song
-                    if (xPackage.Header.Description.ToLowerInvariant().Contains("ghtorb3") ||
-                        xPackage.Header.Description.ToLowerInvariant().Contains("tiny.cc/ghtorb") ||
-                        xPackage.Header.Description.ToLowerInvariant().Contains("t=405473"))
-                    {
-                        origAuthor = "GHtoRB3";
-                    }
-                    else if (xPackage.Header.Description.ToLowerInvariant().Contains("rockband.com") || HMX_Sources.Contains(Parser.Songs[0].Source))
-                    {
-                        origAuthor = "Harmonix";
-                    }
-                    if (xPackage.Header.Description.Contains(xPackage.Header.Title_Display.Replace("\"", "")) &&
-                        !xPackage.Header.Description.ToLowerInvariant().Contains("rockband.com") &&
-                        !xPackage.Header.Description.ToLowerInvariant().Contains("ghtorb3") &&
-                        !xPackage.Header.Description.ToLowerInvariant().Contains("tiny.cc/ghtorb") &&
-                        !xPackage.Header.Description.ToLowerInvariant().Contains("t=405473")  &&
-                        !xPackage.Header.Description.ToLowerInvariant().Contains("depacked with"))
-                    {
-                        origAuthor = "Rock Band Network";
-                    }
-                    if (xPackage.Header.Description.Contains("discord.gg/XM9gexj"))
-                    {
-                        origAuthor = "TBRB CDLC";
-                    }*/
-                    xPackage.CloseIO();
-                    doShowAuthor();
-                    
-                    //extract audio file for previewing
-                    Height = maxHeight;
-                    audioProcessor.RunWorkerAsync();
-                    if (albumart != "")
-                    {
-                        //grab the album art
-                        getImage(albumart);
-                    }
-                    if (midi != "")
-                    {
-                        ReadMidi(midi);
                     }
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("There was an error:\n" + ex.Message, Text,MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    Debug.WriteLine(
+                        "Power Gig MIDI: " + ex.Message);
+
+                    Tools.DeleteFile(outputMidi);
+                }
+
+                ReadOptionalGameLyrics(song, outputMidi);
+
+                loadDTA();
+
+                // Artwork
+                var art = new[]
+                {
+            Path.Combine(folder, "album.png"),
+            Path.Combine(folder, "album.jpg"),
+            Path.Combine(folder, "album.jpeg")
+        }.FirstOrDefault(File.Exists);
+
+                if (!string.IsNullOrEmpty(art))
+                {
+                    getImage(art);
+                }
+                else
+                {
+                    await DownloadAlbumArt(new ArtworkRequest
+                    {
+                        Album = song.Album,
+                        TrackTitle = song.Name,
+                        Artist = song.Artist,
+                        ReleaseYear = song.YearReleased
+                    }).ConfigureAwait(true);
+                }
+
+                Height = maxHeight;
+                picPlayPause.Cursor = Cursors.Hand;
+                picStop.Cursor = Cursors.Hand;
+
+                if (picAutoPlay.Tag.ToString() == "autoplay" ||
+                    exportPowerGigAudio.Checked)
+                {
+                    await StartPlayback().ConfigureAwait(true);
+                }
+            }
+            catch
+            {
+                StopPlayback();
+                ClearSongWorkFolder();
+
+                powerGigAudioPath = null;
+
+                picPlayPause.Cursor = Cursors.No;
+                picStop.Cursor = Cursors.No;
+
+                throw;
+            }
+            finally
+            {
+                picWorking.Visible = false;
+            }
+        }
+
+        private async Task DownloadAlbumArt(ArtworkRequest request)
+        {
+            try
+            {
+                var folder = CreateSongWorkSubfolder(
+                    "download_" + Guid.NewGuid().ToString("N"));
+
+                var outputPath = Path.Combine(folder, "album.png");
+
+                if (!await ItunesArtworkDownloader
+                    .DownloadSongArtAsync(request, outputPath)
+                    .ConfigureAwait(true))
+                {
+                    return;
+                }
+
+                if (!File.Exists(outputPath))
+                    return;
+
+                using (var artwork = Tools.NemoLoadImage(outputPath))
+                {
+                    SetAlbumArtwork(artwork);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(
+                    "Album artwork download failed: " + ex.Message);
+            }
+        }
+
+        private async Task PlayGHWTDEFolder(string ini)
+        {
+            await loadDefaults().ConfigureAwait(true);
+
+            picWorking.Visible = true;
+
+            try
+            {
+                if (!Parser.ReadGHWTDEFile(ini) ||
+                    Parser.Songs == null ||
+                    !Parser.Songs.Any())
+                {
+                    throw new InvalidDataException(
+                        "Unable to read GHWT:DE metadata.");
+                }
+
+                var song = Parser.Songs[0];
+                var name = song.InternalName;
+
+                if (string.IsNullOrWhiteSpace(name) ||
+                    name == "." ||
+                    name == ".." ||
+                    name.IndexOfAny(
+                        Path.GetInvalidFileNameChars()) >= 0)
+                {
+                    throw new InvalidDataException(
+                        "Invalid GHWT:DE song checksum.");
+                }
+
+                isGHWTDE = true;
+                song.Multitrack = true;
+
+                if (song.PreviewStart == 0)
+                {
+                    song.PreviewStart = 30000;
+                }
+
+                var folder = Path.GetDirectoryName(ini);
+
+                var content = Path.Combine(folder, "Content");
+                var music = Path.Combine(content, "MUSIC");
+
+                var workspace = CreateSongWorkSubfolder("ghwtde");
+
+                var timer = Stopwatch.StartNew();
+
+                // Prepare audio and MIDI without blocking the UI.
+                var midi = await Task.Run(() =>
+                {
+                    ExtractFSBAudio(
+                        LoadGHWTFSBAudio(
+                            Path.Combine(music, name + "_1.fsb.xen")),
+                        Path.Combine(workspace, "drums_1.mp3"),
+                        Path.Combine(workspace, "drums_2.mp3"),
+                        Path.Combine(workspace, "drums_3.mp3"),
+                        Path.Combine(workspace, "drums_4.mp3"));
+
+                    ExtractFSBAudio(
+                        LoadGHWTFSBAudio(
+                            Path.Combine(music, name + "_2.fsb.xen")),
+                        Path.Combine(workspace, "guitar.mp3"),
+                        Path.Combine(workspace, "bass.mp3"),
+                        Path.Combine(workspace, "vocals.mp3"));
+
+                    ExtractFSBAudio(
+                        LoadGHWTFSBAudio(
+                            Path.Combine(music, name + "_3.fsb.xen")),
+                        Path.Combine(workspace, "song.mp3"),
+                        Path.Combine(workspace, "crowd.mp3"));
+
+                    return PrepareGHWTDEMidi(
+                        folder, name, workspace);
+
+                }).ConfigureAwait(true);
+
+                Debug.WriteLine(
+                    "GHWT:DE extraction and MIDI: " +
+                    timer.ElapsedMilliseconds + " ms");
+
+                // Validate audio streams and determine duration.
+                InitBass();
+
+                var validFiles = new List<string>();
+
+                int length = 0;
+
+                foreach (var audio in Directory.GetFiles(
+                    workspace, "*.mp3"))
+                {
+                    var stream = Bass.BASS_StreamCreateFile(
+                        audio, 0L, 0L,
+                        BASSFlag.BASS_STREAM_DECODE |
+                        BASSFlag.BASS_SAMPLE_FLOAT);
+
+                    if (stream == 0)
+                    {
+                        Debug.WriteLine(
+                            "Invalid GHWT:DE stem: " +
+                            Path.GetFileName(audio));
+
+                        Tools.DeleteFile(audio);
+                        continue;
+                    }
+
                     try
                     {
-                        xPackage.CloseIO();
+                        var bytes = Bass.BASS_ChannelGetLength(stream);
+
+                        if (bytes > 0)
+                        {
+                            var seconds =
+                                Bass.BASS_ChannelBytes2Seconds(
+                                    stream, bytes);
+
+                            length = Math.Max(
+                                length, (int)(seconds * 1000));
+                        }
+
+                        validFiles.Add(audio);
                     }
-                    catch (Exception)
+                    finally
                     {
-                        MessageBox.Show("There was an error:\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Bass.BASS_StreamFree(stream);
+                    }
+                }
+
+                if (validFiles.Count == 0 || length <= 0)
+                {
+                    throw new InvalidDataException(
+                        "Unable to prepare GHWT:DE audio.");
+                }
+
+                ConfigureLooseAudioFiles(validFiles.ToArray());
+
+                song.Length = length;
+
+                // Populate available stems before displaying metadata.
+                song.ChannelsDrums = validFiles.Any(f =>
+                    Path.GetFileName(f).StartsWith(
+                        "drums_", StringComparison.OrdinalIgnoreCase))
+                    ? 2 : 0;
+
+                song.ChannelsGuitar = File.Exists(
+                    Path.Combine(workspace, "guitar.mp3")) ? 2 : 0;
+
+                song.ChannelsBass = File.Exists(
+                    Path.Combine(workspace, "bass.mp3")) ? 2 : 0;
+
+                song.ChannelsVocals = File.Exists(
+                    Path.Combine(workspace, "vocals.mp3")) ? 2 : 0;
+
+                song.ChannelsCrowd = File.Exists(
+                    Path.Combine(workspace, "crowd.mp3")) ? 2 : 0;
+
+                loadDTA();
+
+                // Album artwork.
+                var art = new[]
+                {
+            Path.Combine(content, "album.png"),
+            Path.Combine(content, "album.jpg"),
+            Path.Combine(content, "album.jpeg"),
+            Path.Combine(Application.StartupPath,
+                "res", "ghwtde.png")
+        }.FirstOrDefault(File.Exists);
+
+                if (!string.IsNullOrEmpty(art))
+                {
+                    getImage(art);
+                }
+
+                // Read vocal lyrics without Rock Band difficulty checks.
+                if (HasMidiHeader(midi))
+                {
+                    try
+                    {
+                        MIDITools.Initialize(true);
+
+                        if (MIDITools.ReadMIDIFile(midi, 170, true))
+                        {
+                            song.BPM = MIDITools.MIDIInfo.AverageBPM;
+
+                            lblLyrics.Visible =
+                                MIDITools.LyricsVocals.Lyrics.Any() &&
+                                MIDITools.PhrasesVocals.Phrases.Any();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine(
+                            "GHWT:DE lyrics: " + ex.Message);
+
+                        MIDITools.Initialize(true);
+                        lblLyrics.Visible = false;
+                    }
+                }
+
+                Height = maxHeight;
+                picPlayPause.Cursor = Cursors.Hand;
+                picStop.Cursor = Cursors.Hand;
+
+                if (picAutoPlay.Tag.ToString() == "autoplay" ||
+                    exportGHWTDEAudio.Checked)
+                {
+                    await StartPlayback().ConfigureAwait(true);
+                }
+            }
+            catch
+            {
+                StopPlayback();
+                ClearSongWorkFolder();
+
+                picPlayPause.Cursor = Cursors.No;
+                picStop.Cursor = Cursors.No;
+
+                throw;
+            }
+            finally
+            {
+                picWorking.Visible = false;
+            }
+        }
+
+        private static byte[] LoadGHWTFSBAudio(string file)
+        {
+            if (!File.Exists(file))
+            {
+                throw new FileNotFoundException(
+                    "FSB file not found.", file);
+            }
+
+            var data = File.ReadAllBytes(file);
+
+            bool IsFSB4(byte[] bytes)
+            {
+                return bytes != null &&
+                       bytes.Length > 0x80 &&
+                       bytes[0] == 'F' &&
+                       bytes[1] == 'S' &&
+                       bytes[2] == 'B' &&
+                       bytes[3] == '4';
+            }
+
+            if (!IsFSB4(data))
+            {
+                data = NemoTools.DecryptFile(data, file);
+            }
+
+            if (!IsFSB4(data))
+            {
+                throw new InvalidDataException(
+                    "Unable to load or decrypt " +
+                    Path.GetFileName(file));
+            }
+
+            return data;
+        }
+
+        private static void ExtractFSBAudio(
+    byte[] fsbData, params string[] outputFiles)
+        {
+            const int frame = 384;
+            const int offset = 0x80;
+
+            var streams = new FileStream[outputFiles.Length];
+
+            try
+            {
+                for (int i = 0; i < outputFiles.Length; i++)
+                {
+                    streams[i] = new FileStream(
+                        outputFiles[i],
+                        FileMode.Create,
+                        FileAccess.Write,
+                        FileShare.None,
+                        65536);
+                }
+
+                int position = offset;
+
+                while (position < fsbData.Length)
+                {
+                    for (int i = 0; i < streams.Length; i++)
+                    {
+                        if (position >= fsbData.Length)
+                            break;
+
+                        int count = Math.Min(
+                            frame, fsbData.Length - position);
+
+                        streams[i].Write(
+                            fsbData, position, count);
+
+                        position += count;
                     }
                 }
             }
-            picWorking.Visible = false;
+            finally
+            {
+                foreach (var stream in streams)
+                {
+                    stream?.Dispose();
+                }
+            }
+        }
+
+        private string PrepareGHWTDEMidi(
+    string folder, string name, string workspace)
+        {
+            try
+            {
+                var existingMidi = Path.Combine(
+                    folder, "notes.mid");
+
+                if (HasMidiHeader(existingMidi))
+                {
+                    return existingMidi;
+                }
+
+                var expectedName = name + "_song.pak.xen";
+
+                var packages = Directory.GetFiles(
+                    folder, "*.pak.xen",
+                    SearchOption.AllDirectories);
+
+                var pak = packages.FirstOrDefault(p =>
+                    Path.GetFileName(p).Equals(
+                        expectedName,
+                        StringComparison.OrdinalIgnoreCase))
+
+                    ?? packages.FirstOrDefault(p =>
+                        Path.GetFileName(p).Equals(
+                            "a" + expectedName,
+                            StringComparison.OrdinalIgnoreCase));
+
+                if (string.IsNullOrEmpty(pak))
+                {
+                    return null;
+                }
+
+                var localPak = Path.Combine(
+                    workspace, expectedName);
+
+                var midi = Path.Combine(
+                    workspace, "notes.mid");
+
+                File.Copy(pak, localPak, true);
+
+                var tools = new NemoTools();
+
+                if (tools.ConvertGHWTDEMidi(localPak, midi) &&
+                    HasMidiHeader(midi))
+                {
+                    return midi;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(
+                    "GHWT:DE MIDI conversion: " + ex.Message);
+            }
+
+            return null;
+        }
+
+        private string songWorkFolder;
+
+        private string GetSongWorkFolder()
+        {
+            if (string.IsNullOrEmpty(songWorkFolder))
+            {
+                songWorkFolder = Path.Combine(
+                    Application.StartupPath,
+                    "visualizer",
+                    "work",
+                    Guid.NewGuid().ToString("N"));
+            }
+
+            Directory.CreateDirectory(songWorkFolder);
+            return songWorkFolder;
+        }
+
+        private string CreateSongWorkSubfolder(string name)
+        {
+            var folder = Path.Combine(GetSongWorkFolder(), name);
+            Directory.CreateDirectory(folder);
+            return folder;
+        }
+
+        private void ClearSongWorkFolder()
+        {
+            if (string.IsNullOrEmpty(songWorkFolder))
+                return;
+
+            var root = Path.GetFullPath(Path.Combine(
+                Application.StartupPath, "visualizer", "work"));
+
+            var folder = Path.GetFullPath(songWorkFolder);
+
+            songWorkFolder = null;
+
+            if (!string.Equals(
+                Path.GetDirectoryName(folder),
+                root,
+                StringComparison.OrdinalIgnoreCase) ||
+                !Guid.TryParseExact(
+                    Path.GetFileName(folder), "N", out _))
+            {
+                Debug.WriteLine(
+                    "Refusing to delete unexpected workspace: " + folder);
+
+                return;
+            }
+
+            Tools.DeleteFolder(folder, true);
+
+            if (Directory.Exists(folder))
+            {
+                Debug.WriteLine(
+                    "Unable to fully remove workspace: " + folder);
+            }
+        }
+
+        private async Task loadCON(string con, STFSPackage package)
+        {
+            try
+            {
+                byte[] moggData;
+                string midi = null;
+                string albumart = null;
+
+                try
+                {
+                    await loadDefaults().ConfigureAwait(true);
+
+                    picWorking.Visible = true;
+                    sCON = con;
+
+                    var parser = new DTAParser();
+
+                    var dta = package.GetFile("songs/songs.dta");
+
+                    if (dta == null)
+                    {
+                        throw new InvalidDataException(
+                            "Unable to locate songs.dta.");
+                    }
+
+                    parser.DTA = dta.Extract();
+
+                    if (parser.DTA == null ||
+                        !parser.ReadDTA(parser.DTA) ||
+                        !parser.Songs.Any())
+                    {
+                        throw new InvalidDataException(
+                            "Unable to read song metadata.");
+                    }
+
+                    if (parser.Songs.Count != 1)
+                    {
+                        throw new InvalidDataException(
+                            "Please select a single song, not a pack.");
+                    }
+
+                    Parser = parser;
+
+                    var song = Parser.Songs[0];
+
+                    // Preserve Beatles and Green Day DLC detection.
+                    var description = string.Join(" ", new[]
+                    {
+                        package.Header.Description,
+                        package.Header.Title_Display,
+                        package.Header.Title_Package
+                    }).ToLowerInvariant();
+
+                    isTBRBDLC =
+                        package.Header.TitleID == 0x454108B1 ||
+                        package.Header.TitleID == (uint)4294838225 ||
+                        description.Contains("beatles") ||
+                        description.Contains("tbrb") ||
+                        string.Equals(song.Source, "beatles",
+                            StringComparison.OrdinalIgnoreCase);
+
+                    isGDRBDLC =
+                        package.Header.TitleID == 0x454108E7;
+
+                    var name = song.InternalName;
+                    var songFolder = "songs/" + name + "/";
+                    var songPath = songFolder + name;
+
+                    var tempFolder = CreateSongWorkSubfolder("con");
+
+                    // Audio
+                    var mogg = package.GetFile(songPath + ".mogg");
+
+                    if (mogg == null)
+                    {
+                        throw new FileNotFoundException(
+                            "Unable to locate the song's MOGG.");
+                    }
+
+                    moggData = mogg.Extract();
+
+                    if (moggData == null || moggData.Length == 0)
+                    {
+                        throw new InvalidDataException(
+                            "Unable to extract the song's audio.");
+                    }
+
+                    // MIDI
+                    try
+                    {
+                        var midiFile = package.GetFile(songPath + ".mid");
+
+                        if (midiFile != null)
+                        {
+                            var output = Path.Combine(
+                                tempFolder, "notes.mid");
+
+                            if (midiFile.ExtractToFile(output) &&
+                                HasMidiHeader(output))
+                            {
+                                midi = output;
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine("CON MIDI: " + ex.Message);
+                    }
+
+                    // Artwork
+                    try
+                    {
+                        var artFile = package.GetFile(
+                            songFolder + "gen/" + name + "_keep.png_xbox");
+
+                        if (artFile != null)
+                        {
+                            var output = Path.Combine(
+                                tempFolder, "album.png_xbox");
+
+                            if (artFile.ExtractToFile(output))
+                            {
+                                albumart = output;
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine("CON artwork: " + ex.Message);
+                    }
+                }
+                finally
+                {
+                    package.CloseIO();
+                }
+
+                loadDTA();
+
+                if (!string.IsNullOrEmpty(albumart))
+                {
+                    getImage(albumart);
+                }
+
+                ReadOptionalRockBandMidi(midi);
+
+                // Decode immediately, without blocking the UI thread.
+                nautilus3.ReleaseStreamHandle();
+
+                var success = await Task.Run(() =>
+                    nautilus3.DecM(
+                        moggData, false, false, DecryptMode.ToMemory))
+                    .ConfigureAwait(true);
+
+                if (!success ||
+                    nautilus3.PlayingSongOggData == null ||
+                    nautilus3.PlayingSongOggData.Length == 0)
+                {
+                    throw new InvalidDataException(
+                        "Unable to process the song's audio.");
+                }
+
+                Height = maxHeight;
+
+                await ProcessAudio().ConfigureAwait(true);
+            }
+            catch
+            {
+                StopPlayback();
+
+                nautilus3.PlayingSongOggData = null;
+
+                picPlayPause.Cursor = Cursors.No;
+                picStop.Cursor = Cursors.No;
+
+                ClearSongWorkFolder();
+
+                throw;
+            }
+            finally
+            {
+                picWorking.Visible = false;
+            }
         }
 
         private void doShowAuthor()
@@ -2301,6 +3840,9 @@ namespace Nautilus
 
         private void btnSave_Click(object sender, EventArgs e)
         {
+            if (IsSongLoadInProgress || _videoClosing)
+                return;
+
             //reset links in case this is a re-upload
             lblTop.Text = radioImgur.Checked ? "Uploading..." : "Saving...";
             lblBottom.Text = "";
@@ -2310,7 +3852,6 @@ namespace Nautilus
                 picLogo.BorderStyle = BorderStyle.None;
             }
             picLastFM.Visible = false;
-            Application.DoEvents();
             
             //capture image
             using (bitmap = new Bitmap(picVisualizer.Width, picVisualizer.Height))
@@ -2330,8 +3871,11 @@ namespace Nautilus
                             Filter = "JPG Image|*.jpg|PNG Image|*.png|Bitmap Image|*.bmp",
                             Title = "Where should I save the visual to?",
                             FileName = "visual_",
-                            InitialDirectory = Application.StartupPath + "\\visualizer\\"
-                        };
+                        InitialDirectory = Directory.Exists(Tools.CurrentFolder)
+                            ? Tools.CurrentFolder
+                            : Environment.GetFolderPath(
+                                Environment.SpecialFolder.MyPictures)
+                    };
                     //if sCon has a value, i.e. we're working with a con
                     //prepopulate the fields for the user
                     if (!string.IsNullOrWhiteSpace(sCON))
@@ -2360,7 +3904,7 @@ namespace Nautilus
                 }
                 else
                 {
-                    xOut = Application.StartupPath + "\\bin\\temp.jpg";
+                    xOut = Path.Combine(CreateSongWorkSubfolder("upload"), "visual.jpg");
                 }
                 ImageOut = xOut;
                 //this is so image quality is higher than the default
@@ -2406,44 +3950,66 @@ namespace Nautilus
                     return;
                 }
                 picWorking.Visible = true;
-                Application.DoEvents();
                 uploader.RunWorkerAsync();
             }
         }
 
-        private void Visualizer_FormClosing(object sender, FormClosingEventArgs e)
+        private async void Visualizer_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (!picWorking.Visible)
+            try
             {
-                StopPlayback();
-                //let's not leave over any files by mistake
-                Tools.DeleteFile(Path.GetTempPath() + "o");
-                Tools.DeleteFile(Path.GetTempPath() + "m");
-                Tools.DeleteFile(tempFile);
-                foreach (var file in FilesToDelete)
+                if (IsSongLoadInProgress)
                 {
-                    Tools.DeleteFile(file);
-                }
-                Tools.DeleteFolder(Application.StartupPath + "\\visualizer\\", true);
-                SaveConfig();
-                try
-                {
-                    if (audioProcessor.IsBusy)
-                    {
-                        audioProcessor.CancelAsync();
-                    }
-                }
-                catch (Exception)
-                {}
+                    e.Cancel = true;
 
-                if (isRunningShortcut)
-                {
-                    Environment.Exit(0);
+                    MessageBox.Show(
+                        "Please wait until the current song finishes loading.",
+                        Text,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+
+                    return;
                 }
-                return;
+                if (!_videoCloseReady && !picWorking.Visible)
+                {
+                    e.Cancel = true;
+
+                    if (_videoClosing)
+                        return;
+
+                    _videoClosing = true;
+                    Enabled = false;
+
+                    StopPlayback();
+
+                    await ClearSongVideoAsync().ConfigureAwait(true);
+
+                    videoView.MediaPlayer = null;
+                    _mediaPlayer.Dispose();
+                    _libVLC.Dispose();
+
+                    _videoCloseReady = true;
+
+                    BeginInvoke(new Action(Close));
+                    return;
+                }
+                if (!picWorking.Visible)
+                {
+                    StopPlayback();
+                    ClearAlbumArtwork();
+                    ClearSongWorkFolder();
+                    SaveConfig();
+                   
+                    if (isRunningShortcut)
+                    {
+                        Environment.Exit(0);
+                    }
+                    return;
+                }
+                MessageBox.Show("Please wait until the current process finishes", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                e.Cancel = true;
             }
-            MessageBox.Show("Please wait until the current process finishes", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-            e.Cancel = true;
+            catch { }
         }
         
         private void txtSong_TextChanged(object sender, EventArgs e)
@@ -2721,7 +4287,14 @@ namespace Nautilus
                 picPlayBass.Enabled = PlayBass;
                 picPlayGuitar.Image = Tools.NemoLoadImage(folder + (PlayGuitar ? "guitar" : "noguitar") + ".png");
                 picPlayGuitar.Enabled = PlayGuitar;
-                picPlayKeys.Image = Tools.NemoLoadImage(folder + (PlayKeys ? "keys" : "nokeys") + ".png");
+                picPlayKeys.Image = Tools.NemoLoadImage(
+                folder + (isBandFuse
+                    ? (PlayKeys ? "guitar" : "noguitar")
+                    : (PlayKeys ? "keys" : "nokeys")) + ".png");
+
+                            toolTip1.SetToolTip(
+                                picPlayKeys,
+                                isBandFuse ? "Guitar 2" : "Keys");
                 picPlayKeys.Enabled = PlayKeys;
                 picPlayVocals.Image = Tools.NemoLoadImage(folder + (PlayVocals ? "vocals" : "novocals") + ".png");
                 picPlayVocals.Enabled = PlayVocals;
@@ -2783,24 +4356,19 @@ namespace Nautilus
                 diffGuitar.Tag = Parser.Songs[0].GuitarDiff;
                 diffVocals.Tag = Parser.Songs[0].VocalsDiff;
                 diffKeys.Tag = Parser.Songs[0].KeysDiff;
-                if (Parser.Songs[0].ProBassDiff > 0 || isRS2014)
+                if (Parser.Songs[0].ProBassDiff > 0)
                 {
-                    if (!isRS2014)
-                    {
-                        diffBass.Tag = Parser.Songs[0].ProBassDiff;
-                    }                    
+                    diffBass.Tag = Parser.Songs[0].ProBassDiff;
                     proBass.Tag = 1;
                 }
                 else
                 {
                     proBass.Tag = 0;
                 }
-                if (Parser.Songs[0].ProGuitarDiff > 0 || isRS2014)
+
+                if (Parser.Songs[0].ProGuitarDiff > 0)
                 {
-                    if (!isRS2014)
-                    {
-                        diffGuitar.Tag = Parser.Songs[0].ProGuitarDiff;
-                    }
+                    diffGuitar.Tag = Parser.Songs[0].ProGuitarDiff;
                     proGuitar.Tag = 1;
                 }
                 else
@@ -2926,94 +4494,25 @@ namespace Nautilus
             doShowAuthor();
             picVisualizer.Invalidate();
         }
-        
+
         private async void button1_Click(object sender, EventArgs e)
         {
-            var openFileDialog1 = new OpenFileDialog
+            try
+            {
+                using (var dialog = new OpenFileDialog
                 {
                     Title = "Open song file",
                     InitialDirectory = Tools.CurrentFolder
-                };
-            if (openFileDialog1.ShowDialog() != DialogResult.OK) return;
-            var file = openFileDialog1.FileName;
+                })
+                {
+                    if (dialog.ShowDialog() != DialogResult.OK)
+                        return;
 
-            try
-            {
-                var ext = Path.GetExtension(file).ToLowerInvariant();
-                var exts = new List<string> { ".jpg", ".bmp", ".tif", ".dds", ".gif", ".tpl", ".png", ".jpeg", ".png_xbox", ".png_ps3", ".png_ps4", ".png_wii" };
-                var isImage = exts.Contains(ext);
-
-                if (isImage)
-                {
-                    getImage(file);
-                }
-                else if (VariousFunctions.ReadFileType(file) == XboxFileType.STFS)
-                {
-                    var package = new STFSPackage(file);
-                    if (!package.ParseSuccess) return;
-                    Tools.CurrentFolder = Path.GetDirectoryName(file);
-                    if (package.Header.TitleID == (uint)1514538961)
-                    {
-                        package.CloseIO();
-                        await ExtractPowerGig(file);
-                        return;
-                    }
-                    else if (package.Header.TitleID == (uint)1296435155)
-                    {
-                        package.CloseIO();
-                        await ExtractBandFuse(file);
-                        return;
-                    }
-                    else //assume Harmonix game
-                    {
-                        package.CloseIO();
-                        await loadDefaults();
-                        await loadCON(file);
-                    }                   
-                }
-                else if (Path.GetFileName(file).ToLowerInvariant() == "songs.dta")
-                {
-                    if (!Parser.ReadDTA(File.ReadAllBytes(file)) || !Parser.Songs.Any())
-                    {
-                        MessageBox.Show("Something went wrong reading that songs.dta file", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        return;
-                    }
-                    await loadDefaults();
-                    loadDTA();
-                }
-                else if (Path.GetExtension(file.ToLowerInvariant()) == ".pkg")
-                {
-                    await ExtractPKG(file);
-                }
-                else if (Path.GetExtension(file.ToLowerInvariant()) == ".sng")
-                {
-                    await ExtractSNG(file);
-                }
-                else if (Path.GetExtension(file.ToLowerInvariant()) == ".yargsong")
-                {
-                    await ExtractYARG(file);
-                }
-                else if (Path.GetExtension(file.ToLowerInvariant()) == ".xml")
-                {
-                    await ExtractXMA(file);
-                }
-                else if (Path.GetExtension(file.ToLowerInvariant()) == ".psarc")
-                {
-                    await ExtractPsArc(file);
-                }
-                else if (Path.GetFileName(file).ToLowerInvariant() == "song.ini")
-                {
-                    await PlayCHFolder(Path.GetDirectoryName(file));
-                }
-                else
-                {
-                    MessageBox.Show("That's not a song file ... try again", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                    await LoadInputAsync(dialog.FileName)
+                        .ConfigureAwait(true);
                 }
             }
-            catch (Exception ex)
-            {
-                MessageBox.Show("There was an error accessing that file\nThe error says:\n" + ex.Message, Text,MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+            catch { }
         }
 
         private void helpToolStripMenuItem_Click(object sender, EventArgs e)
@@ -3656,114 +5155,118 @@ namespace Nautilus
 
         private async void Visualizer_Shown(object sender, EventArgs e)
         {
-            await doImages();
-            LoadConfig();
-            Application.DoEvents();
-            CheckLoadFonts();
-
-            if (!string.IsNullOrEmpty(inputFile))
+            try
             {
-                await HandleDragDrop(inputFile);
-            }
+                await doImages().ConfigureAwait(true);
+                LoadConfig();
+                Application.DoEvents();
+                CheckLoadFonts();
 
-            var themes_folder = Application.StartupPath + "\\res\\vis_themes\\";
-            switch (DateTime.Now.Month)
-            {
-                case 1:
-                    if (DateTime.Now.Day < 6 && File.Exists(themes_folder + "newyears_button.png"))
-                    {
-                        ThemeName = "newyears";
-                    }
-                    break;
-                case 2:
-                    if (DateTime.Now.Day > 19) return;
-                    if (File.Exists(themes_folder + "love_button.png"))
-                    {
-                        ThemeName = "love";
-                    }
-                    break;
-                case 3:
-                    if (DateTime.Now.Day > 22) return;
-                    if (File.Exists(themes_folder + "stpaddy_button.png"))
-                    {
-                        ThemeName = "stpaddy";
-                    }
-                    break;
-                case 5:
-                    if (DateTime.Now.Day > 22) return;
-                    if (File.Exists(themes_folder + "norway_button.png"))
-                    {
-                        ThemeName = "norway";
-                    }
-                    break;
-                case 6:
-                    if (DateTime.Now.Day > 20 && File.Exists(themes_folder + "freedom_button.png"))
-                    {
-                        ThemeName = "freedom";
-                    }
-                    else if (File.Exists(themes_folder + "summer_button.png"))
-                    {
-                        ThemeName = "summer";
-                    }
-                    break;
-                case 7:
-                    if (DateTime.Now.Day > 9 && File.Exists(themes_folder + "summer_button.png"))
-                    {
-                        ThemeName = "summer";
-                    }
-                    else if (File.Exists(themes_folder + "freedom_button.png"))
-                    {
-                        ThemeName = "freedom";
-                    }
-                    break;
-                case 8:
-                    if (File.Exists(themes_folder + "freedom_button.png"))
-                    {
-                        ThemeName = "freedom";
-                    }
-                    break;
-                case 10:
-                    if (File.Exists(themes_folder + "spooky_button.png"))
-                    {
-                        ThemeName = "spooky";
-                    }
-                    break;
-                case 11:
-                    if (DateTime.Now.Day < 6 && File.Exists(themes_folder + "spooky_button.png"))
-                    {
-                        ThemeName = "spooky";
-                    }
-                    break;
-                case 12:
-                    if (DateTime.Now.Day < 25 && File.Exists(themes_folder + "xmas_button.png"))
-                    {
-                        ThemeName = "xmas";
-                    }
-                    else if (File.Exists(themes_folder + "newyears_button.png"))
-                    {
-                        ThemeName = "newyears";
-                    }
-                    break;
-            }
-            picVisualizer.Invalidate();
-
-            if (!string.IsNullOrWhiteSpace(ThemeName))
-            {
-                try
+                if (!string.IsNullOrWhiteSpace(inputFile))
                 {
-                    picShowTheme.Image = Tools.NemoLoadImage(themes_folder + ThemeName + "_button.png");
-                    picShowTheme.Visible = true;
-                    UseOverlay = true;
-                    picVisualizer.Invalidate();
+                    await LoadInputAsync(inputFile).ConfigureAwait(true);
                 }
-                catch (Exception)
+
+                var themes_folder = Application.StartupPath + "\\res\\vis_themes\\";
+                switch (DateTime.Now.Month)
                 {
-                    MessageBox.Show("Error loading theme button image + " + ThemeName +
-                        "_button.png\nMake sure the files are named correctly and the files are in the res\\vis_themes\\ directory", Text,
-                        MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    ThemeName = "";
+                    case 1:
+                        if (DateTime.Now.Day < 6 && File.Exists(themes_folder + "newyears_button.png"))
+                        {
+                            ThemeName = "newyears";
+                        }
+                        break;
+                    case 2:
+                        if (DateTime.Now.Day > 19) return;
+                        if (File.Exists(themes_folder + "love_button.png"))
+                        {
+                            ThemeName = "love";
+                        }
+                        break;
+                    case 3:
+                        if (DateTime.Now.Day > 22) return;
+                        if (File.Exists(themes_folder + "stpaddy_button.png"))
+                        {
+                            ThemeName = "stpaddy";
+                        }
+                        break;
+                    case 5:
+                        if (DateTime.Now.Day > 22) return;
+                        if (File.Exists(themes_folder + "norway_button.png"))
+                        {
+                            ThemeName = "norway";
+                        }
+                        break;
+                    case 6:
+                        if (DateTime.Now.Day > 20 && File.Exists(themes_folder + "freedom_button.png"))
+                        {
+                            ThemeName = "freedom";
+                        }
+                        else if (File.Exists(themes_folder + "summer_button.png"))
+                        {
+                            ThemeName = "summer";
+                        }
+                        break;
+                    case 7:
+                        if (DateTime.Now.Day > 9 && File.Exists(themes_folder + "summer_button.png"))
+                        {
+                            ThemeName = "summer";
+                        }
+                        else if (File.Exists(themes_folder + "freedom_button.png"))
+                        {
+                            ThemeName = "freedom";
+                        }
+                        break;
+                    case 8:
+                        if (File.Exists(themes_folder + "freedom_button.png"))
+                        {
+                            ThemeName = "freedom";
+                        }
+                        break;
+                    case 10:
+                        if (File.Exists(themes_folder + "spooky_button.png"))
+                        {
+                            ThemeName = "spooky";
+                        }
+                        break;
+                    case 11:
+                        if (DateTime.Now.Day < 6 && File.Exists(themes_folder + "spooky_button.png"))
+                        {
+                            ThemeName = "spooky";
+                        }
+                        break;
+                    case 12:
+                        if (DateTime.Now.Day < 25 && File.Exists(themes_folder + "xmas_button.png"))
+                        {
+                            ThemeName = "xmas";
+                        }
+                        else if (File.Exists(themes_folder + "newyears_button.png"))
+                        {
+                            ThemeName = "newyears";
+                        }
+                        break;
                 }
-            }            
+                picVisualizer.Invalidate();
+
+                if (!string.IsNullOrWhiteSpace(ThemeName))
+                {
+                    try
+                    {
+                        picShowTheme.Image = Tools.NemoLoadImage(themes_folder + ThemeName + "_button.png");
+                        picShowTheme.Visible = true;
+                        UseOverlay = true;
+                        picVisualizer.Invalidate();
+                    }
+                    catch (Exception)
+                    {
+                        MessageBox.Show("Error loading theme button image + " + ThemeName +
+                            "_button.png\nMake sure the files are named correctly and the files are in the res\\vis_themes\\ directory", Text,
+                            MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                        ThemeName = "";
+                    }
+                }                
+            }    
+            catch { }
         }
 
         private void GetLogo(string image_path)
@@ -4062,33 +5565,34 @@ namespace Nautilus
 
         private void StopPlayback(bool Pause = false)
         {
+            PlaybackTimer.Enabled = false;
+
             try
             {
-                PlaybackTimer.Enabled = false;
                 if (Pause)
                 {
                     if (!Bass.BASS_ChannelPause(BassMixer))
                     {
-                        MessageBox.Show("Error pausing playback\n" + Bass.BASS_ErrorGetCode());
-                    }
-                    if (autoplayMusicVideos.Checked && _mediaPlayer.IsPlaying)
-                    {
-                        _mediaPlayer.Pause();
+                        MessageBox.Show(
+                            "Error pausing playback\n" +
+                            Bass.BASS_ErrorGetCode());
                     }
                 }
                 else
-                {                    
-                    if (autoplayMusicVideos.Checked && _mediaPlayer.IsPlaying)
-                    {
-                        _mediaPlayer.Pause();
-                        _mediaPlayer.Stop();
-                    }
+                {
                     StopBASS();
                 }
             }
-            catch (Exception)
-            {}
-            picPlayPause.Image = Tools.NemoLoadImage(Application.StartupPath + "\\res\\play\\play.png");
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex);
+            }
+
+            StopSongVideo(Pause);
+
+            picPlayPause.Image = Tools.NemoLoadImage(
+                Application.StartupPath + "\\res\\play\\play.png");
+
             picPlayPause.Tag = "play";
         }
 
@@ -4096,19 +5600,46 @@ namespace Nautilus
         {
             try
             {
-                Bass.BASS_ChannelStop(BassMixer);
-                Bass.BASS_StreamFree(BassMixer);
-                Bass.BASS_Free();
-                Bass.BASS_StreamFree(BassStream);
-                foreach (var stream in BassStreams)
+                if (BassMixer != 0)
                 {
-                    Bass.BASS_StreamFree(stream);
+                    Bass.BASS_ChannelStop(BassMixer);
+                    Bass.BASS_StreamFree(BassMixer);
                 }
-                BASS_INIT = false;
+
+                // Avoid freeing the same stream twice.
+                var streams = new HashSet<int>(BassStreams);
+
+                if (BassStream != 0)
+                {
+                    streams.Add(BassStream);
+                }
+
+                foreach (var stream in streams)
+                {
+                    if (stream != 0)
+                    {
+                        Bass.BASS_StreamFree(stream);
+                    }
+                }
+
+                if (BASS_INIT)
+                {
+                    Bass.BASS_Free();
+                }
             }
-            catch (Exception)
-            { }
-            picSpect.Image = null;
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Error stopping BASS: " + ex);
+            }
+            finally
+            {
+                BassMixer = 0;
+                BassStream = 0;
+                BassStreams.Clear();
+
+                BASS_INIT = false;
+                picSpect.Image = null;
+            }
         }
 
         private void SetPlayLocation(double time, bool setVideo = true)
@@ -4117,7 +5648,7 @@ namespace Nautilus
             {
                 time = 0.0;
             }
-            if (isOpus || isOgg || isMP3 || isWAV)
+            if (isOpus || isOgg || isMP3 || isWAV || isBandFuse)
             {
                 foreach (var stream in BassStreams)
                 {
@@ -4143,10 +5674,11 @@ namespace Nautilus
                 }               
             }
             if (!setVideo) return;
-            if (autoplayMusicVideos.Checked && _mediaPlayer.Media != null && _mediaPlayer.IsSeekable)
-            {
-                _mediaPlayer.Time = (long)(time * 1000) + Parser.Songs[0].VideoStartTime;
-            }
+            SynchronizeSongVideo(
+                time,
+                Bass.BASS_ChannelIsActive(BassMixer) ==
+                    BASSActive.BASS_ACTIVE_PLAYING,
+                true);
         }
 
         private string GetStemsToPlay()
@@ -4202,42 +5734,181 @@ namespace Nautilus
             BASS_INIT = true;
         }
 
+
+        private string GetPowerGigAudioPath(string xmlPath)
+        {
+            if (string.IsNullOrEmpty(xmlPath) || !File.Exists(xmlPath))
+                return "";
+
+            string folder = Path.GetDirectoryName(xmlPath);
+            string songName = Path.GetFileNameWithoutExtension(xmlPath);
+
+            try
+            {
+                var doc = XDocument.Load(xmlPath);
+
+                var combinedAudio = doc.Descendants()
+                    .FirstOrDefault(x => x.Name.LocalName == "combined_audio");
+
+                string filename = (string)combinedAudio?.Attribute("xbox360_file");
+
+                if (!string.IsNullOrWhiteSpace(filename))
+                {
+                    filename = Path.GetFileName(filename);
+
+                    // Remove packaging suffix, e.g. .xma.e.2 -> .xma
+                    int index = filename.IndexOf(
+                        ".xma.", StringComparison.OrdinalIgnoreCase);
+
+                    if (index >= 0)
+                    {
+                        filename = filename.Substring(0, index + 4);
+                    }
+
+                    string audioPath = Path.Combine(folder, filename);
+
+                    if (File.Exists(audioPath))
+                        return audioPath;
+
+                    // Account for alternate extracted filenames.
+                    if (filename.EndsWith("_all_new.xma", StringComparison.OrdinalIgnoreCase))
+                    {
+                        audioPath = Path.Combine(folder, filename);
+
+                        if (File.Exists(audioPath))
+                            return audioPath;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("PowerGig audio metadata: " + ex.Message);
+            }
+
+            // Fall back to our original naming convention.
+            string[] candidates =
+            {
+                songName + "_all.xma",
+                songName + "_all_new.xma"
+            };
+
+            foreach (string candidate in candidates)
+            {
+                string audioPath = Path.Combine(folder, candidate);
+
+                if (File.Exists(audioPath))
+                    return audioPath;
+            }
+
+            return "";
+        }
+
+        private void ReadOptionalGameLyrics(
+    SongData song, string midi)
+        {
+            MIDITools.Initialize(true);
+            lblLyrics.Visible = false;
+
+            if (!HasMidiHeader(midi))
+                return;
+
+            try
+            {
+                if (!MIDITools.ReadMIDIFile(midi, 170, true))
+                    return;
+
+                song.BPM = MIDITools.MIDIInfo.AverageBPM;
+
+                lblLyrics.Visible =
+                    MIDITools.LyricsVocals.Lyrics.Any() &&
+                    MIDITools.PhrasesVocals.Phrases.Any();
+
+                if (lblLyrics.Visible)
+                {
+                    song.VocalsDiff = Math.Max(1, song.VocalsDiff);
+                    song.VocalParts = 1;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("MIDI lyrics: " + ex.Message);
+
+                MIDITools.Initialize(true);
+                lblLyrics.Visible = false;
+            }
+        }
+
         private async Task StartPlayback(bool ignorePlaybackInstruments = false)
         {
             InitBass();
+            var xma = powerGigAudioPath;
+            var isXMA = !string.IsNullOrEmpty(xma) && File.Exists(xma);
+            var isDJHero = !string.IsNullOrEmpty(djHeroAudioPath) &&
+               File.Exists(djHeroAudioPath);
 
-            if (!isOpus && !isOgg && !isMP3 && !isWAV)
+            if (!isOpus && !isOgg && !isMP3 && !isWAV && !isBandFuse)
             {
-                if (!isM4A && nautilus3.PlayingSongOggData.Count() == 0)
+                if (!isFortniteMultichannel &&
+                    !isWEM &&
+                    !isXMA &&
+                    !isDJHero &&
+                    (nautilus3.PlayingSongOggData == null ||
+                     nautilus3.PlayingSongOggData.Count() == 0))
                 {
                     MessageBox.Show("Couldn't play back that audio file, sorry", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                     StopPlayback();
                     return;
                 }
 
-                if (isM4A)
+                if (isDJHero)
                 {
-                    BassStream = Bass.BASS_StreamCreateFile(tempFile, 0L, File.ReadAllBytes(tempFile).Length, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
                     if (BassStream == 0)
                     {
-                        MessageBox.Show("That is not a valid .m4a input file", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                        File.Delete(tempFile);
-                        Bass.BASS_ChannelFree(BassStream);
+                        BassStream = BASS_VGMSTREAM_StreamCreate(
+                            djHeroAudioPath,
+                            BASSFlag.BASS_STREAM_DECODE |
+                            BASSFlag.BASS_SAMPLE_FLOAT);
+                    }
+                }
+                else if (isFortniteMultichannel)
+                {
+                    BassStream = CreateFortniteAudioStream(
+                                        fortniteAudioPath);
+
+                    if (BassStream == 0)
+                    {
+                        MessageBox.Show(
+                            "Error opening Fortnite audio:\n" +
+                            Bass.BASS_ErrorGetCode());
+
+                        StopPlayback();
                         return;
                     }
-                    
-                    var len = Bass.BASS_ChannelGetLength(BassStream);
-                    var totaltime = Bass.BASS_ChannelBytes2Seconds(BassStream, len); // the total time length
-                    songLength = (int)(totaltime * 1000);
-                    lblSongLength.Text = Parser.GetSongDuration(songLength.ToString(CultureInfo.InvariantCulture));
-                    txtTime.Text = lblSongLength.Text;
+                }
+                else if (isXMA && File.Exists(xma))
+                {
+                    BassStream = BASS_VGMSTREAM_StreamCreate(xma, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
+                }
+                else if (isWEM)
+                {
+                    if (File.Exists(rsAudioFile))
+                    {
+                        try
+                        {
+                            BassStream = BASS_VGMSTREAM_StreamCreate(rsAudioFile, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
+                        }
+                        catch (Exception ex)
+                        {
+                            Console.WriteLine("Error: " + ex.ToString());
+                        }                                              
+                    }
                 }
                 else
                 {
                     BassStream = Bass.BASS_StreamCreateFile(nautilus3.GetOggStreamIntPtr(), 0L, nautilus3.PlayingSongOggData.Length, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
                 }
                 var channel_info = Bass.BASS_ChannelGetInfo(BassStream);
-                if (channel_info == null && !isM4A)
+                if (channel_info == null)
                 {
                     MessageBox.Show("Error getting stream info\n\nBASS status: " + Bass.BASS_ErrorGetCode(), Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
                     return;
@@ -4247,39 +5918,84 @@ namespace Nautilus
                 {
                     BassMixer = BassMix.BASS_Mixer_StreamCreate(channel_info.freq, 2, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_MIXER_END);
                 }
-                else if (exportFNFAudio.Checked && isM4A)
+                else if ((exportFNFAudio.Checked && isFortniteMultichannel) ||
+                    (exportPowerGigAudio.Checked && isXMA))
                 {
                     BassMixer = BassMix.BASS_Mixer_StreamCreate(channel_info.freq, 2, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_MIXER_END);
-                }
-                else if (isM4A)
-                {
-                    BassMixer = BassMix.BASS_Mixer_StreamCreate(48000, 2, BASSFlag.BASS_MIXER_END);
-                }
+                }                
                 else
                 {
                     BassMixer = BassMix.BASS_Mixer_StreamCreate(channel_info.freq, 2, BASSFlag.BASS_MIXER_END);
                 }
                 BassMix.BASS_Mixer_StreamAddChannel(BassMixer, BassStream, BASSFlag.BASS_MIXER_MATRIX);
 
-                var matrix = new float[2, isM4A ? 10 : channel_info.chans];
+                var matrix = new float[2, channel_info.chans];
                 var splitter = new MoggSplitter();
-                matrix = splitter.GetChannelMatrix(Parser.Songs[0], isM4A ? 10 : channel_info.chans, GetStemsToPlay());
+
+                if (isDJHero)
+                {
+                    matrix = splitter.GetChannelMatrix(
+                        Parser.Songs[0],
+                        channel_info.chans,
+                        GetStemsToPlay(),
+                        2,
+                        false);
+                }
+                else if (isWEM)
+                {
+                    Parser.Songs[0].ChannelsDrums = 0;
+                    Parser.Songs[0].ChannelsDrumsStart = 0;
+                    Parser.Songs[0].ChannelsVocals = 0;
+                    Parser.Songs[0].ChannelsVocalsStart = 0;
+                    Parser.Songs[0].ChannelsGuitar = 0;
+                    Parser.Songs[0].ChannelsGuitarStart = 0;
+                    Parser.Songs[0].ChannelsBass = 0;
+                    Parser.Songs[0].ChannelsBassStart = 0;
+                    Parser.Songs[0].ChannelsKeys = 0;
+                    Parser.Songs[0].ChannelsKeysStart = 0;
+                    Parser.Songs[0].ChannelsCrowd = 0;
+                    Parser.Songs[0].ChannelsTotal = channel_info.chans;
+                    Parser.Songs[0].AttenuationValues = "";
+                    Parser.Songs[0].PanningValues = "";
+
+                    var len = Bass.BASS_ChannelGetLength(BassStream);
+
+                    if (len > 0)
+                    {
+                        var totaltime = Bass.BASS_ChannelBytes2Seconds(
+                            BassStream, len);
+
+                        Parser.Songs[0].Length = (int)Math.Round(
+                            totaltime * 1000.0);
+                    }                   
+
+                    lblSongLength.Text = Parser.GetSongDuration(Parser.Songs[0].Length.ToString(CultureInfo.InvariantCulture));
+                    matrix = splitter.GetChannelMatrix(Parser.Songs[0], channel_info.chans, GetStemsToPlay());
+                }
+                else
+                {
+                    matrix = splitter.GetChannelMatrix(Parser.Songs[0], channel_info.chans, GetStemsToPlay());
+                }                
                 BassMix.BASS_Mixer_ChannelSetMatrix(BassStream, matrix);                
             }                   
             else
             {
-                PrepMixerCH(ignorePlaybackInstruments);
+                if (!PrepMixerCH(ignorePlaybackInstruments))
+                {
+                    StopPlayback();
+                    return;
+                }
             }
 
-            if ((exportYARGAudio.Checked && isYARG) || (exportFNFAudio.Checked && isM4A))
+            if ((exportYARGAudio.Checked && isYARG) ||  (exportFNFAudio.Checked && isFNF))
             {
-                await SaveAudioToFile(true);
+                await SaveAudioToFile(isFortniteMultichannel || isYARG).ConfigureAwait(true);
                 return;
             }
 
-            if ((isMP3 && exportGHWTDEAudio.Checked) || (isWAV && exportPowerGigAudio.Checked && !isBandFuse) || (isBandFuse && exportBandFuseAudio.Checked))
+            if ((isGHWTDE && isMP3 && exportGHWTDEAudio.Checked) || (isXMA && exportPowerGigAudio.Checked && !isBandFuse) || (isBandFuse && exportBandFuseAudio.Checked))
             {
-                await SaveAudioToFile();
+                await SaveAudioToFile().ConfigureAwait(true);
                 return;
             }
 
@@ -4288,7 +6004,10 @@ namespace Nautilus
             var track_vol = (float)Utils.DBToLevel(Convert.ToDouble(-1 * VolumeLevel), 1.0);
             if (picPreview.Tag.ToString() == "preview")
             {
-                double previewStart = isM4A || isBandFuse || isGHWTDE || isRS2014 ? 30.0 : (double)(Parser.Songs[0].PreviewStart / 1000);                
+                double previewStart =
+                isBandFuse || isGHWTDE
+                    ? 30.0
+                    : Parser.Songs[0].PreviewStart / 1000.0;
                 if (PlaybackSeconds >= previewStart && PlaybackSeconds <= previewStart + FadeTime && !volSlide)
                 {
                     Bass.BASS_ChannelSetAttribute(BassMixer, BASSAttribute.BASS_ATTRIB_VOL, 0);
@@ -4313,36 +6032,13 @@ namespace Nautilus
             PlaybackTimer.Enabled = true;
             picPlayPause.Image = Tools.NemoLoadImage(Application.StartupPath + "\\res\\play\\pause.png");
             picPlayPause.Tag = "pause";
-        }               
+        }
 
         private void PlayVideo()
         {
-            if (autoplayMusicVideos.Checked && _mediaPlayer.Media != null)
-            {
-                _mediaPlayer.Play();
-                if (_mediaPlayer.IsSeekable)
-                {
-                    _mediaPlayer.Time = (long)(PlaybackSeconds * 1000) + Parser.Songs[0].VideoStartTime;
-                }
-            }
-        }
-
-        private void backgroundWorker1_DoWork(object sender, System.ComponentModel.DoWorkEventArgs e)
-        {
-            if (string.IsNullOrWhiteSpace(sCON) || Parser.Songs == null) return;
-            var Splitter = new MoggSplitter();
-            try
-            {
-                if (!Splitter.ExtractDecryptMogg(sCON, nautilus3, Parser))
-                {
-                    nautilus3.PlayingSongOggData = null;
-                }
-            }
-            catch (Exception)
-            {
-                nautilus3.PlayingSongOggData = null;
-            }                        
-        }
+            SynchronizeSongVideo(
+                PlaybackSeconds, true, true);
+        }               
 
         private async Task SaveAudioToFile(bool isMOGG = false)
         {            
@@ -4368,24 +6064,37 @@ namespace Nautilus
                         BassMix.BASS_Mixer_ChannelSetPosition(stream, Bass.BASS_ChannelSeconds2Bytes(stream, 0));
                     }
                 }
+                var artworkPath = picAlbumArt.Tag as string;
+
+                var pictureArgument = File.Exists(artworkPath)
+                    ? $" --picture \"{artworkPath}\""
+                    : "";
+
+                var mp3PictureArgument = File.Exists(artworkPath)
+                    ? $" --ti \"{artworkPath}\""
+                    : "";
                 string arg = "";                
                 switch (fileOutput.FilterIndex)//starts count at 1 not 0
                 {
                     default:
                     case 1://Flac:
-                        arg = "--compression-level-5 --fast -T \"TITLE=" + Parser.Songs[0].Name + "\" -T \"ARTIST=" + Parser.Songs[0].Artist + "\" -T \"GENRE=" + Parser.Songs[0].Genre + "\" -T \"YEAR=" + Parser.Songs[0].YearReleased + "\" -T \"TRACKNUMBER=" + Parser.Songs[0].TrackNumber + "\" -T \"ALBUM=" + Parser.Songs[0].Album + "\" --picture \"" + picAlbumArt.Tag + "\" -T \"COMMENT=Made by Nemo\"";
+                        arg = "--compression-level-5 --fast -T \"TITLE=" + Parser.Songs[0].Name + "\" -T \"ARTIST=" + Parser.Songs[0].Artist + "\" -T \"GENRE=" + Parser.Songs[0].Genre + "\" -T \"YEAR=" + Parser.Songs[0].YearReleased + "\" -T \"TRACKNUMBER=" + Parser.Songs[0].TrackNumber + "\" -T \"ALBUM=" + Parser.Songs[0].Album + "\" -T \"COMMENT=Made by Nemo\"";
+                        arg += pictureArgument;
                         encoder = BassEnc_Flac.BASS_Encode_FLAC_StartFile(BassMixer, arg, BASSEncode.BASS_ENCODE_DEFAULT | BASSEncode.BASS_ENCODE_AUTOFREE, fileOutput.FileName);
                         break;
                     case 2://MP3:
-                        arg = "-b 320 --add-id3v2 --ignore-tag-errors --tt \"" + Parser.Songs[0].Name + "\" --ta \"" + Parser.Songs[0].Artist + "\" --ty " + Parser.Songs[0].YearReleased + " --tg \"" + Parser.Songs[0].Genre + "\" --tl \"" + Parser.Songs[0].Album + "\" --tn \"" + Parser.Songs[0].TrackNumber + "\" --ti \"" + picAlbumArt.Tag + "\" --tc \"Made by Nemo\"";
+                        arg = "-b 320 --add-id3v2 --ignore-tag-errors --tt \"" + Parser.Songs[0].Name + "\" --ta \"" + Parser.Songs[0].Artist + "\" --ty " + Parser.Songs[0].YearReleased + " --tg \"" + Parser.Songs[0].Genre + "\" --tl \"" + Parser.Songs[0].Album + "\" --tn \"" + Parser.Songs[0].TrackNumber + "\" --tc \"Made by Nemo\"";
+                        arg += mp3PictureArgument;
                         encoder = BassEnc_Mp3.BASS_Encode_MP3_StartFile(BassMixer, arg, BASSEncode.BASS_UNICODE | BASSEncode.BASS_ENCODE_AUTOFREE, fileOutput.FileName);
                         break;
                     case 3://Ogg:
-                        arg = "-q 5 -t \"" + Parser.Songs[0].Name + "\" -a \"" + Parser.Songs[0].Artist + "\" -G \"" + Parser.Songs[0].Genre + "\" -d \"" + Parser.Songs[0].YearReleased + "\" -I \"" + Parser.Songs[0].Album + "\" -N \"" + Parser.Songs[0].TrackNumber + "\" --picture \"" + picAlbumArt.Tag + "\" -c \"COMMENT=Made by Nemo\"";
+                        arg = "-q 5 -t \"" + Parser.Songs[0].Name + "\" -a \"" + Parser.Songs[0].Artist + "\" -G \"" + Parser.Songs[0].Genre + "\" -d \"" + Parser.Songs[0].YearReleased + "\" -I \"" + Parser.Songs[0].Album + "\" -N \"" + Parser.Songs[0].TrackNumber + "\" -c \"COMMENT=Made by Nemo\"";
+                        arg += pictureArgument;
                         encoder = BassEnc_Ogg.BASS_Encode_OGG_StartFile(BassMixer, arg, BASSEncode.BASS_ENCODE_AUTOFREE, fileOutput.FileName);
                         break;
                     case 4://Opus:
-                        arg = "--vbr --music --title \"" + Parser.Songs[0].Name + "\" --artist \"" + Parser.Songs[0].Artist + "\" --album \"" + Parser.Songs[0].Album + "\" --genre \"" + Parser.Songs[0].Genre + "\" --date \"" + Parser.Songs[0].YearReleased + "\" --tracknumber \"" + Parser.Songs[0].TrackNumber + "\" --picture \"" + picAlbumArt.Tag + "\" --comment COMMENT=\"Made by Nemo\"";
+                        arg = "--vbr --music --title \"" + Parser.Songs[0].Name + "\" --artist \"" + Parser.Songs[0].Artist + "\" --album \"" + Parser.Songs[0].Album + "\" --genre \"" + Parser.Songs[0].Genre + "\" --date \"" + Parser.Songs[0].YearReleased + "\" --tracknumber \"" + Parser.Songs[0].TrackNumber + "\" --comment COMMENT=\"Made by Nemo\"";
+                        arg += pictureArgument;
                         encoder = BassEnc_Opus.BASS_Encode_OPUS_StartFile(BassMixer, arg, BASSEncode.BASS_ENCODE_DEFAULT | BASSEncode.BASS_ENCODE_AUTOFREE, fileOutput.FileName);
                         break;
                     case 5://WAV:
@@ -4405,14 +6114,9 @@ namespace Nautilus
                 }
                 Environment.CurrentDirectory = Path.GetDirectoryName(fileOutput.FileName);
 
-                await loadDefaults();
+                await loadDefaults().ConfigureAwait(true);
             }
-        }
-       
-        private async void backgroundWorker1_RunWorkerCompleted(object sender, System.ComponentModel.RunWorkerCompletedEventArgs e)
-        {
-            await ProcessAudio();
-        }
+        }        
 
         private async Task ProcessAudio()
         {
@@ -4437,9 +6141,9 @@ namespace Nautilus
             {
                 picPlayPause.Cursor = Cursors.Hand;
                 picStop.Cursor = Cursors.Hand;
-                if (picAutoPlay.Tag.ToString() != "autoplay" || audioProcessor.CancellationPending) return;
+                if (picAutoPlay.Tag.ToString() != "autoplay") return;
                 PlaybackSeconds = Parser.Songs[0].PreviewStart == 0 || picPreview.Tag.ToString() == "song" ? 0 : (double)Parser.Songs[0].PreviewStart / 1000;
-                await StartPlayback();
+                await StartPlayback().ConfigureAwait(true);
             }
             else
             {
@@ -4485,7 +6189,14 @@ namespace Nautilus
                     enabled = PlayBacking;
                     break;
             }
-            var image = Application.StartupPath + "\\res\\play\\" + (enabled ? "" : "no") + instrument + ".png";
+            var iconName = isBandFuse && instrument == "keys"
+                ? "guitar"
+                : instrument;
+
+            var image = Application.StartupPath +
+                "\\res\\play\\" +
+                (enabled ? "" : "no") +
+                iconName + ".png";
             try
             {
                 pic.Image = Tools.NemoLoadImage(image);
@@ -4495,11 +6206,37 @@ namespace Nautilus
                 MessageBox.Show("There was an error loading the playback image:\n" + image + "\n\nMake sure you haven't deleted any files", Text,
                     MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
             }
-            toolTip1.SetToolTip(pic, (enabled? "Disable" : "Enable") + " " + pic.Tag + " track");
+            var trackName = isBandFuse && instrument == "keys"
+                ? "Guitar 2"
+                : instrument;
+
+            toolTip1.SetToolTip(pic,
+                (enabled ? "Disable" : "Enable") +
+                " " + trackName + " track");
+
+            if (!string.IsNullOrEmpty(djHeroAudioPath) &&
+                BassStream != 0 &&
+                BassMixer != 0)
+            {
+                var splitter = new MoggSplitter();
+
+                var matrix = splitter.GetChannelMatrix(
+                    Parser.Songs[0],
+                    6,
+                    GetStemsToPlay(),
+                    2,
+                    false);
+
+                BassMix.BASS_Mixer_ChannelSetMatrix(BassStream, matrix);
+                return;
+            }
+
             if (picPlayPause.Tag.ToString() != "pause") return;
 
             StopPlayback();
-            await StartPlayback(isOpus || isOgg || isMP3 || isWAV);
+            await StartPlayback(
+            isOpus || isOgg || isMP3 || isWAV || isBandFuse)
+            .ConfigureAwait(true);
         }
         
         private async void picPlayPause_MouseClick(object sender, MouseEventArgs e)
@@ -4530,25 +6267,75 @@ namespace Nautilus
                         break;
                     case BASSActive.BASS_ACTIVE_PAUSED:
                         Bass.BASS_ChannelPlay(BassMixer, false);
-                        var state = _mediaPlayer.State;
-                        if (state == VLCState.Paused)
-                        {
-                            PlayVideo();
-                        }
+                        PlayVideo();
                         PlaybackTimer.Enabled = true;
                         picPlayPause.Image = Tools.NemoLoadImage(Application.StartupPath + "\\res\\play\\pause.png");
                         picPlayPause.Tag = "pause";
                         toolTip1.SetToolTip(picPlayPause, "Pause");
                         break;
                     default:
-                        await StartPlayback();                        
+                        await StartPlayback().ConfigureAwait(true);                        
                         break;
                 }
             }
             catch (Exception)
             {
-                await StartPlayback();
+                await StartPlayback().ConfigureAwait(true);
             }
+        }
+
+        private void StopSongVideo(bool pause)
+        {
+            Interlocked.Increment(ref _videoRequestVersion);
+
+            if (!pause)
+            {
+                ShowSongVideo(false);
+            }
+
+            if (_videoCloseReady)
+                return;
+
+            _ = QueueVlcOperation(() =>
+            {
+                if (_currentVlcMedia == null)
+                    return;
+
+                if (pause)
+                {
+                    _mediaPlayer.SetPause(true);
+                }
+                else
+                {
+                    _mediaPlayer.Stop();
+                }
+            });
+        }
+
+        private async Task ClearSongVideoAsync()
+        {
+            _songVideoPath = null;
+
+            Interlocked.Increment(ref _videoRequestVersion);
+
+            ShowSongVideo(false);
+
+            await QueueVlcOperation(() =>
+            {
+                if (_currentVlcMedia == null)
+                    return;
+
+                _mediaPlayer.Stop();
+                _mediaPlayer.Media = null;
+
+                _currentVlcMedia.Dispose();
+                _currentVlcMedia = null;
+            }).ConfigureAwait(true);
+
+            videoIsFullScreen = false;
+            videoView.Parent = picAlbumArt;
+            videoView.Width = picAlbumArt.Width;
+            videoView.Height = picAlbumArt.Height;
         }
 
         private void picStop_MouseClick(object sender, MouseEventArgs e)
@@ -4665,7 +6452,7 @@ namespace Nautilus
                 lblTime.Text = time;
             }
             if (picSlider.Cursor == Cursors.NoMoveHoriz || reset) return;
-            var percent = PlaybackSeconds / ((double) (isM4A ? songLength : Parser.Songs[0].Length) / 1000);
+            var percent = PlaybackSeconds / ((double) (Parser.Songs[0].Length) / 1000);
             if (picSlider.InvokeRequired)
             {
                 picSlider.Invoke(new MethodInvoker(() => picSlider.Left = (int)((picLine.Width - picSlider.Width) * percent)));
@@ -4722,7 +6509,7 @@ namespace Nautilus
             {
                 picSlider.Left = picLine.Width - picSlider.Width;
             }
-            PlaybackSeconds = (int)(((double)(isM4A ? songLength : Parser.Songs[0].Length) / 1000) * ((double)picSlider.Left / (picLine.Width - picSlider.Width)));
+            PlaybackSeconds = (int)(((double)(Parser.Songs[0].Length) / 1000) * ((double)picSlider.Left / (picLine.Width - picSlider.Width)));
             SetPlayLocation(PlaybackSeconds);
             UpdateTime();
         }
@@ -4730,7 +6517,7 @@ namespace Nautilus
         private void picLine_MouseClick(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
-            PlaybackSeconds = (int)(((double)(isM4A ? songLength : Parser.Songs[0].Length) / 1000) * ((double)(e.X - (picSlider.Width / 2)) / (picLine.Width - picSlider.Width)));
+            PlaybackSeconds = (int)(((double)(Parser.Songs[0].Length) / 1000) * ((double)(e.X - (picSlider.Width / 2)) / (picLine.Width - picSlider.Width)));
             ManualTimeSelection(); 
             UpdateTime();
         }
@@ -4776,16 +6563,56 @@ namespace Nautilus
             chkRating.Checked = !chkRating.Checked;
         }
 
+        private double GetAudioSourcePosition()
+        {
+            if (BassStreams.Count == 0)
+            {
+                var bytes = Bass.BASS_ChannelGetPosition(BassStream);
+
+                return bytes >= 0
+                    ? Bass.BASS_ChannelBytes2Seconds(BassStream, bytes)
+                    : -1.0;
+            }
+
+            double position = -1.0;
+
+            foreach (var stream in BassStreams)
+            {
+                var bytes = Bass.BASS_ChannelGetPosition(stream);
+
+                if (bytes < 0)
+                    continue;
+
+                var seconds = Bass.BASS_ChannelBytes2Seconds(
+                    stream, bytes);
+
+                if (seconds >= 0)
+                {
+                    position = Math.Max(position, seconds);
+                }
+            }
+
+            return position;
+        }
+
         private async void PlaybackTimer_Tick(object sender, EventArgs e)
         {            
             try
             {
-                double previewStart = isM4A || isBandFuse || isGHWTDE || isRS2014 ? 30.0 : (double)(Parser.Songs[0].PreviewStart / 1000);
+                double previewStart =
+                isBandFuse || isGHWTDE
+                    ? 30.0
+                    : Parser.Songs[0].PreviewStart / 1000.0;
                 if (Bass.BASS_ChannelIsActive(BassMixer) == BASSActive.BASS_ACTIVE_PLAYING)
                 {
                     // the stream is still playing...
-                    var pos = Bass.BASS_ChannelGetPosition(BassStream); // position in bytes
-                    PlaybackSeconds = Bass.BASS_ChannelBytes2Seconds(BassStream, pos); // the elapsed time length
+                    var position = GetAudioSourcePosition();
+
+                    if (position >= 0)
+                    {
+                        PlaybackSeconds = position;
+                    }
+                    SynchronizeSongVideo(PlaybackSeconds, true);
                     UpdateTime();
                     DrawSpectrum();
                     lblLyrics.Invalidate();
@@ -4817,7 +6644,7 @@ namespace Nautilus
                 StopPlayback();
                 PlaybackSeconds = previewStart == 0 || picPreview.Tag.ToString() == "song" ? 0 : previewStart;
                 if (picLoop.Tag.ToString() != "loop") return;
-                await StartPlayback();                
+                await StartPlayback().ConfigureAwait(true);                
             }
             catch (Exception)
             { }
@@ -5064,21 +6891,75 @@ namespace Nautilus
             }
         }
 
+        private static string GetRocksmithPackageAuthor(
+        RocksmithPsarc archive)
+        {
+            try
+            {
+                var entry = archive.Files.FirstOrDefault(f =>
+                    Path.GetFileName(f.Path).Equals(
+                        "toolkit.version",
+                        StringComparison.OrdinalIgnoreCase));
+
+                if (entry == null)
+                    return "Ubisoft";
+
+                var contents = Encoding.UTF8.GetString(
+                    archive.ReadFile(entry.Path));
+
+                using (var reader = new StringReader(contents))
+                {
+                    string line;
+
+                    while ((line = reader.ReadLine()) != null)
+                    {
+                        line = line.Trim();
+
+                        const string prefix = "Package Author:";
+
+                        if (line.StartsWith(prefix,
+                            StringComparison.OrdinalIgnoreCase))
+                        {
+                            var author = line.Substring(
+                                prefix.Length).Trim();
+
+                            return author.Equals("Custom Song Creator",
+                                StringComparison.OrdinalIgnoreCase)
+                                ? "" : author;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Rocksmith author: " + ex.Message);
+            }
+
+            return "";
+        }
+
         private void ControlChanged(object sender, EventArgs e)
         {
             picVisualizer.Invalidate();
         }
-        
+
         private void lblBottom_MouseClick(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left || lblBottom.Cursor != Cursors.Hand) return;
-            if (!string.IsNullOrEmpty(imgLink))
+            if (e.Button != MouseButtons.Left ||
+                lblBottom.Cursor != Cursors.Hand) return;
+
+            if (lblTop.Text == "Author:")
+            {
+                if (!string.IsNullOrWhiteSpace(lblBottom.Text) &&
+                    !lblBottom.Text.Contains(","))
+                {
+                    Process.Start(
+                        $"https://rhythmverse.co/songfiles/author/{lblBottom.Text.ToLowerInvariant()}");
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(imgLink))
             {
                 Process.Start(imgLink);
-            }
-            if (!string.IsNullOrEmpty(lblBottom.Text) && !lblBottom.Text.Contains(","))
-            {
-                Process.Start($"https://rhythmverse.co/songfiles/author/{lblBottom.Text.ToLowerInvariant()}");
             }
         }
 
@@ -5160,37 +7041,93 @@ namespace Nautilus
             picVisualizer.Invalidate();
         }
 
+        private bool IsFortniteFolder(string folder)
+        {
+            if (File.Exists(Path.Combine(folder, "song.fnf")))
+                return true;
+
+            var ini = Path.Combine(folder, "song.ini");
+
+            if (!File.Exists(ini))
+                return false;
+
+            return File.ReadLines(ini).Any(line =>
+            {
+                var parts = line.Split(new[] { '=' }, 2);
+
+                return parts.Length == 2 &&
+                       parts[0].Trim().Equals(
+                           "game_origin",
+                           StringComparison.OrdinalIgnoreCase) &&
+                       parts[1].Trim().Trim('"').Equals(
+                           "fnfestival",
+                           StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
         private bool PrepMixerCH(bool ignorePlaybackInstruments)
         {
             BassStreams.Clear();
             try
             {
                 InitBass();
-                var audioFile = isOpus ? opusFiles[0] : (isMP3 ? mp3Files[0] : (isWAV ? wavFiles[0] : oggFiles[0]));
+                var audioFiles = isOpus ? opusFiles :
+                 isMP3 ? mp3Files :
+                 isWAV ? wavFiles :
+                 isBandFuse ? cltFiles :
+                 oggFiles;
+
+                var audioFile = audioFiles[0];
                 if (isOpus)
                 {
-                    BassStream = BassOpus.BASS_OPUS_StreamCreateFile(audioFile, 0L, File.ReadAllBytes(audioFile).Length, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
+                    BassStream = BassOpus.BASS_OPUS_StreamCreateFile(audioFile, 0L, 0L, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
+                }
+                else if (isBandFuse && cltFiles.Any())
+                {
+                    BassStream = CreateBandFuseStream(audioFile);
                 }
                 else //ogg and wav and mp3
                 {
-                    BassStream = Bass.BASS_StreamCreateFile(audioFile, 0L, File.ReadAllBytes(audioFile).Length, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
+                    BassStream = Bass.BASS_StreamCreateFile(audioFile, 0L, 0L, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
                 }
 
                 // create a decoder for the audio file(s)
                 var channel_info = Bass.BASS_ChannelGetInfo(BassStream);
 
-                // create a stereo mixer with same frequency rate as the input file
-                if ((isMP3 && exportGHWTDEAudio.Checked) || (isWAV && exportPowerGigAudio.Checked && !isBandFuse) || (isBandFuse && exportBandFuseAudio.Checked))
+                if (channel_info == null || channel_info.chans == 0)
                 {
-                    BassMixer = BassMix.BASS_Mixer_StreamCreate(channel_info.freq, 2, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_MIXER_END);
+                    throw new InvalidOperationException(
+                        "Unable to retrieve audio channel information: " +
+                        Bass.BASS_ErrorGetCode());
                 }
-                else
+
+                // The initial decoder was only needed for channel information.
+                Bass.BASS_StreamFree(BassStream);
+                BassStream = 0;
+
+                // Create the stereo output mixer.
+                var mixerFlags = BASSFlag.BASS_SAMPLE_FLOAT |
+                 BASSFlag.BASS_MIXER_END;
+
+                if ((isFNF && exportFNFAudio.Checked) ||
+                    (isBandFuse && exportBandFuseAudio.Checked) ||
+                    (isGHWTDE && exportGHWTDEAudio.Checked))
                 {
-                    BassMixer = BassMix.BASS_Mixer_StreamCreate(channel_info.freq, 2, BASSFlag.BASS_MIXER_END);
+                    mixerFlags |= BASSFlag.BASS_STREAM_DECODE;
+                }
+
+                BassMixer = BassMix.BASS_Mixer_StreamCreate(
+                    channel_info.freq, 2, mixerFlags);
+
+                if (BassMixer == 0)
+                {
+                    throw new InvalidOperationException(
+                        "Error creating audio mixer: " +
+                        Bass.BASS_ErrorGetCode());
                 }
 
                 var folder = Path.GetDirectoryName(audioFile) + "\\";
-                var ext = isOpus ? "opus" : (isMP3 ? "mp3" : (isWAV ? "wav" : "ogg"));
+                var ext = isOpus ? "opus" : (isMP3 ? "mp3" : (isWAV ? "wav" : (isBandFuse ? "clt" : "ogg")));
                 var drums = folder + "drums." + ext;
                 var drums1 = folder + "drums_1." + ext;
                 var drums2 = folder + "drums_2." + ext;
@@ -5202,6 +7139,10 @@ namespace Nautilus
                 var guitar1 = folder + "guitar_1." + ext;
                 var guitar2 = folder + "guitar_2." + ext;
                 var keys = folder + "keys." + ext;
+                if (!File.Exists(keys))
+                {
+                    keys = folder + "keyboard." + ext;
+                }
                 var vocals = folder + "vocals." + ext;
                 var vocals1 = folder + "vocals_1." + ext;
                 var vocals2 = folder + "vocals_2." + ext;
@@ -5209,26 +7150,40 @@ namespace Nautilus
                 var song = folder + "song." + ext;
                 var crowd = folder + "crowd." + ext;
 
-                if (File.Exists(drums) || File.Exists(drums1) || File.Exists(drums2) || File.Exists(drums3) || File.Exists(drums4) || isFNF)
+                if (File.Exists(drums) || File.Exists(drums1) || File.Exists(drums2) || File.Exists(drums3) || File.Exists(drums4))
                 {
                     Parser.Songs[0].ChannelsDrums = 2; //don't matter as long as it's more than 0 to enable it
                     Parser.Songs[0].ChannelsDrumsStart = 0;
                 }
-                if (File.Exists(bass) || File.Exists(rhythm) || isFNF)
+                if (File.Exists(bass) || File.Exists(rhythm))
                 {
                     Parser.Songs[0].ChannelsBass = 2;
                     Parser.Songs[0].ChannelsBassStart = 2;
                 }
-                if (File.Exists(guitar) || File.Exists(guitar1) || File.Exists(guitar2) || isFNF)
+                if (isBandFuse)
                 {
-                    Parser.Songs[0].ChannelsGuitar = 2;
-                    Parser.Songs[0].ChannelsGuitarStart = 4;
+                    Parser.Songs[0].ChannelsGuitar =
+                        File.Exists(guitar1) ? 2 : 0;
+
+                    Parser.Songs[0].ChannelsKeys =
+                        File.Exists(guitar2) ? 2 : 0;
                 }
-                if (File.Exists(keys))
+                else
                 {
-                    Parser.Songs[0].ChannelsKeys = 2;
+                    if (File.Exists(guitar) ||
+                        File.Exists(guitar1) ||
+                        File.Exists(guitar2))
+                    {
+                        Parser.Songs[0].ChannelsGuitar = 2;
+                        Parser.Songs[0].ChannelsGuitarStart = 4;
+                    }
+
+                    if (File.Exists(keys))
+                    {
+                        Parser.Songs[0].ChannelsKeys = 2;
+                    }
                 }
-                if (File.Exists(vocals) || File.Exists(vocals1) || File.Exists(vocals2) || isFNF)
+                if (File.Exists(vocals) || File.Exists(vocals1) || File.Exists(vocals2))
                 {
                     Parser.Songs[0].ChannelsVocals = 2;
                     Parser.Songs[0].ChannelsVocalsStart = 6;
@@ -5274,28 +7229,40 @@ namespace Nautilus
                         AddAudioToMixer(rhythm);
                     }
                 }
-                if (PlayGuitar && (isOpus ? opusFiles.Count() > 1 : (isWAV ? wavFiles.Count() > 1 : oggFiles.Count() > 1)))
+                if (isBandFuse)
                 {
-                    if (File.Exists(guitar))
+                    if (PlayGuitar && File.Exists(guitar1))
                     {
-                        AddAudioToMixer(guitar);
+                        AddAudioToMixer(guitar1);
                     }
-                    else
+
+                    if (PlayKeys && File.Exists(guitar2))
                     {
-                        var split_guitar = new List<string> { guitar1, guitar2 };
-                        foreach (var gtr in split_guitar.Where(File.Exists))
-                        {
-                            AddAudioToMixer(gtr);
-                        }
-                    }
-                    if (File.Exists(rhythm) && !File.Exists(bass))
-                    {
-                        AddAudioToMixer(rhythm);
+                        AddAudioToMixer(guitar2);
                     }
                 }
-                if (PlayKeys && File.Exists(keys))
+                else
                 {
-                    AddAudioToMixer(keys);
+                    if (PlayGuitar && audioFiles.Length > 1)
+                    {
+                        if (File.Exists(guitar))
+                        {
+                            AddAudioToMixer(guitar);
+                        }
+                        else
+                        {
+                            foreach (var gtr in new[] { guitar1, guitar2 }
+                                .Where(File.Exists))
+                            {
+                                AddAudioToMixer(gtr);
+                            }
+                        }
+                    }
+
+                    if (PlayKeys && File.Exists(keys))
+                    {
+                        AddAudioToMixer(keys);
+                    }
                 }
                 if (PlayVocals)
                 {
@@ -5322,7 +7289,7 @@ namespace Nautilus
                     {
                         AddAudioToMixer(song);
                     }
-                    else if ((isOpus ? opusFiles.Count() == 1 : oggFiles.Count() == 1) && audioFile == guitar)
+                    else if (audioFiles.Length == 1 && audioFile.Equals(guitar, StringComparison.OrdinalIgnoreCase))
                     {
                         AddAudioToMixer(guitar);
                     }
@@ -5338,816 +7305,1747 @@ namespace Nautilus
                 Clipboard.SetText(error);
                 MessageBox.Show(error, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
-            }            
-            return true;
+            }
+
+            lblSongLength.Text = Parser.GetSongDuration(Parser.Songs[0].Length.ToString(CultureInfo.InvariantCulture));
+            txtTime.Text = lblSongLength.Text;
+            return BassMixer != 0 && BassStreams.Count > 0;
         }
 
         private void AddAudioToMixer(string audioFile)
         {
-            if (isOpus)
-            {
-                BassStream = BassOpus.BASS_OPUS_StreamCreateFile(audioFile, 0L, File.ReadAllBytes(audioFile).Length, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
-            }
-            else
-            {
-                BassStream = Bass.BASS_StreamCreateFile(audioFile, 0L, File.ReadAllBytes(audioFile).Length, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
-            }
-            var stream_info = Bass.BASS_ChannelGetInfo(BassStream);
-            if (stream_info.chans == 0) return;
-            BassMix.BASS_Mixer_StreamAddChannel(BassMixer, BassStream, BASSFlag.BASS_MIXER_MATRIX);
-            BassStreams.Add(BassStream);
+            if (!File.Exists(audioFile))
+                return;
 
-            if (isFNF)
-            {//get and apply channel matrix
-                var splitter = new MoggSplitter();
-                var matrix = splitter.GetChannelMatrix(Parser.Songs[0], stream_info.chans, GetStemsToPlay());
-                BassMix.BASS_Mixer_ChannelSetMatrix(BassStream, matrix);
-            }
-            
+            var flags = BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT;
+
             int stream;
-            if (isOpus)
+
+            if (isBandFuse)
             {
-                stream = BassOpus.BASS_OPUS_StreamCreateFile(audioFile, 0L, File.ReadAllBytes(audioFile).Length, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
+                stream = CreateBandFuseStream(audioFile);
             }
-            else //ogg and wav and mp3
+            else if (isOpus)
             {
-                stream = Bass.BASS_StreamCreateFile(audioFile, 0L, File.ReadAllBytes(audioFile).Length, BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT);
+                stream = BassOpus.BASS_OPUS_StreamCreateFile(audioFile, 0L, 0L, flags);
             }
-            var len = Bass.BASS_ChannelGetLength(stream);
-            var totaltime = Bass.BASS_ChannelBytes2Seconds(stream, len); //the total time length
-            Parser.Songs[0].Length = (int)(totaltime * 1000);
-            lblSongLength.Text = Parser.GetSongDuration(Parser.Songs[0].Length.ToString(CultureInfo.InvariantCulture));
-            txtTime.Text = lblSongLength.Text;
+            else
+            {
+                stream = Bass.BASS_StreamCreateFile(audioFile, 0L, 0L, flags);
+            }
+
+            if (stream == 0)
+            {
+                throw new InvalidOperationException(
+                    "Error creating stream: " + audioFile +
+                    "\n" + Bass.BASS_ErrorGetCode());
+            }
+
+            var streamInfo = Bass.BASS_ChannelGetInfo(stream);
+
+            if (streamInfo == null || streamInfo.chans == 0)
+            {
+                Bass.BASS_StreamFree(stream);
+
+                throw new InvalidOperationException("Invalid audio channel information: " + audioFile);
+            }
+
+            if (!BassMix.BASS_Mixer_StreamAddChannel(
+                BassMixer, stream, BASSFlag.BASS_MIXER_MATRIX))
+            {
+                var error = Bass.BASS_ErrorGetCode();
+                Bass.BASS_StreamFree(stream);
+
+                throw new InvalidOperationException("Error adding stream to mixer: " + error);
+            }
+
+            BassStreams.Add(stream);
+            BassStream = stream;
+
+            long length = Bass.BASS_ChannelGetLength(stream);
+
+            if (length >= 0)
+            {
+                double seconds = Bass.BASS_ChannelBytes2Seconds(stream, length);
+
+                Parser.Songs[0].Length = Math.Max(
+                    Parser.Songs[0].Length,
+                    (int)(seconds * 1000));
+            }
         }
 
-        private async Task ExtractPsArc(string file)
+        private static string ResolveRocksmithArchive(string path)
         {
-            if (file.Contains("_p_") || file.Contains("_p."))
+            if (path.EndsWith("_m.psarc",
+                StringComparison.OrdinalIgnoreCase))
             {
-                MessageBox.Show("Your file has a file name that contains '_p' and that confuses the program Visualizer relies on to unpack .psarc files\n\nPlease remove that from the file name and try again", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
+                var pcPath =
+                    path.Substring(0, path.Length - 8) +
+                    "_p.psarc";
 
-            var outFolder = Application.StartupPath + "\\visualizer";
-            if (Directory.Exists(outFolder))
-            {
-                Tools.DeleteFolder(outFolder, true);
-            }
-            Directory.CreateDirectory(outFolder);
-
-            var rsFolder = outFolder + "\\" + Path.GetFileNameWithoutExtension(file) + "_psarc_RS2014_Pc";
-
-            if (!Tools.ExtractPsArc(file, outFolder, rsFolder))
-            {
-                MessageBox.Show("Failed to process that PsArc file, can't Visualize", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-            await PlayARCFolder(rsFolder);
-        }
-
-        private async Task PlayARCFolder(string folder)
-        {
-            var audioFolder = folder + "\\audio\\"; //windows\\";
-            var OggFiles = Directory.GetFiles(audioFolder, "*.ogg", SearchOption.AllDirectories);
-            var artFolder = folder + "\\gfxassets\\album_art\\";            
-            var pngFiles = Directory.GetFiles(artFolder, "*.png");
-            var ddsFiles = Directory.GetFiles(artFolder, "*.dds");
-            var manifestFolder = folder + "\\manifests\\";
-            var metadataFiles = Directory.GetFiles(manifestFolder, "*.hsan", SearchOption.AllDirectories);
-            var sngFolder = folder + "\\songs\\bin\\"; //generic\\";
-            var sngFiles = Directory.GetFiles(sngFolder, "*.sng");
-                        
-            await loadDefaults();
-
-            bool hasRhythm = false;
-            bool hasVocals = false;
-
-            if (pngFiles.Count() > 0)
-            {
-                getImage(pngFiles[0]);
-            }
-            else if (ddsFiles.Count() > 0)
-            {
-                foreach (var file in ddsFiles)
+                if (File.Exists(pcPath))
                 {
-                    if (file.Contains("256"))
-                    {
-                        getImage(file);
-                        break;
-                    }
+                    return pcPath;
                 }
             }
 
-            if (metadataFiles.Count() > 0)
+            return path;
+        }
+
+        private static SongData PrepareRocksmithAssets(
+            RocksmithPsarc archive,
+            bool isRS1,
+            string workspace)
+        {
+            // Metadata
+            var manifest = isRS1
+                ? archive.Files.FirstOrDefault(f =>
+                    f.Path.EndsWith(
+                        "songs.manifest.json",
+                        StringComparison.OrdinalIgnoreCase))
+                  ?? archive.Files.FirstOrDefault(f =>
+                    f.Path.EndsWith(
+                        ".json",
+                        StringComparison.OrdinalIgnoreCase))
+                : archive.Files.FirstOrDefault(f =>
+                    f.Path.EndsWith(
+                        ".hsan",
+                        StringComparison.OrdinalIgnoreCase));
+
+            if (manifest == null)
             {
-                Parser.ReadHSANFile(metadataFiles[0]);                
+                throw new InvalidDataException(
+                    "Rocksmith metadata not found.");
             }
 
-            if (sngFiles.Count() > 0)
+            var json = Encoding.UTF8.GetString(
+                archive.ReadFile(manifest.Path));
+
+            SongData song;
+
+            bool success = isRS1
+                ? ReadRS1Manifest(json, out song)
+                : ReadHSAN(json, out song);
+
+            if (!success || song == null)
             {
-                foreach (var sng in sngFiles)
+                throw new InvalidDataException(
+                    "Unable to read Rocksmith metadata.");
+            }
+
+            song.ChartAuthor = GetRocksmithPackageAuthor(archive);
+
+            song.PreviewStart = 30000;
+
+            if (isRS1)
+            {
+                var length =
+                    RocksmithConverter2012.GetSongLengthMs(archive);
+
+                if (length > 0)
                 {
-                    if (sng.Contains("_rhythm.sng"))
-                    {
-                        hasRhythm = true;
-                    }
-                    else if (sng.Contains("_vocals.sng"))
-                    {
-                        hasVocals = true;
-                    }
+                    song.Length = length;
                 }
             }
-            
-            if (hasVocals)
+
+            // Extract full-length audio.
+            var extension = isRS1 ? ".ogg" : ".wem";
+
+            var audio = archive.Files
+                .Where(f => f.Path.EndsWith(
+                    extension, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.Length)
+                .FirstOrDefault();
+
+            if (audio == null)
             {
-                Parser.Songs[0].VocalsDiff = 1;
-            }
-            else if (hasRhythm)
-            {                
-                Parser.Songs[0].RhythmBass = true;
+                throw new InvalidDataException(
+                    "Rocksmith audio not found.");
             }
 
-            isRS2014 = true;
-            loadDTA();
+            var outputAudio = Path.Combine(
+                workspace, "backing.wem");
 
-            var bigOgg = "";
-            var sortedOggs = from f in OggFiles orderby new FileInfo(f).Length ascending select f;
-            foreach (var sorted in sortedOggs)
+            archive.ExtractFile(audio.Path, outputAudio);
+
+            if (!File.Exists(outputAudio) ||
+                new FileInfo(outputAudio).Length == 0)
             {
-                bigOgg = sorted.ToString();
+                throw new InvalidDataException(
+                    "Rocksmith audio extraction failed.");
             }
-            var song = Path.GetDirectoryName(audioFolder) + "\\song.ogg";
-            Tools.MoveFile(bigOgg, song);
-            oggFiles[0] = song;
 
-            isMP3 = false;
-            isOpus = false;
-            isWAV = false;
-            isOgg = true;
-            isM4A = false;
-            Height = maxHeight;
-            picPlayPause.Cursor = Cursors.Hand;
-            picStop.Cursor = Cursors.Hand;
-            PlaybackSeconds = picPreview.Tag.ToString() == "preview" ? 30.0 : 0.0;
-            await StartPlayback();           
-        }
-
-        private async Task ExtractYARG(string file)
-        {
-            var outFolder = Application.StartupPath + "\\visualizer\\extracted" + "\\" + Path.GetFileNameWithoutExtension(file).Trim();
-            Tools.DeleteFolder(outFolder, true);
-            Directory.CreateDirectory(outFolder);
-            var success = await Tools.DecryptExtractYARGSONG(file, outFolder);
-            if (!success)
-            {
-                MessageBox.Show("Failed to decode and extract that YARG file, can't Visualize", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-            await PlayCHFolder(outFolder);
-        }
-
-        private async Task ExtractSNG(string file)
-        {
-            var visualizerFolder = Application.StartupPath + "\\visualizer\\";
-            if (!Directory.Exists(visualizerFolder))
-            {
-                Directory.CreateDirectory(visualizerFolder);
-            }            
-            var outFolder = visualizerFolder + Path.GetFileNameWithoutExtension(file).Trim() + "_extracted\\";
-            Tools.DeleteFolder(outFolder, true);
-            Directory.CreateDirectory(outFolder);
-
-            await Tools.ExtractSNG(file, outFolder);
-            if (!Directory.Exists(outFolder) || !Directory.GetFiles(outFolder, "*.*", SearchOption.TopDirectoryOnly).Any())
-            {
-                MessageBox.Show("Failed to decode and extract that SNG file, can't Visualize", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-            await PlayCHFolder(outFolder);                       
-        }
-
-        private void TryPlayCHVideo(string folder)
-        {
-            if (!autoplayMusicVideos.Checked) return;
+            // Optional vocal MIDI.
             try
             {
-                var validFileNames = new List<string>() { "background.avi", "video.mp4", "video.webm", "bg.mp4", "bg.webm" };
-                var files = Directory.GetFiles(folder, "*.*", SearchOption.AllDirectories);
-                if (!files.Any()) return;
-                var _mediaFile = "";
-                foreach (var file in files)
+                var midi = Path.Combine(workspace, "notes.mid");
+
+                bool converted = isRS1
+                    ? RocksmithConverter2012.ConvertToMidi(archive, midi)
+                    : RocksmithConverter2014.ConvertToMidi(archive, midi);
+
+                if (!converted || !HasMidiHeader(midi))
                 {
-                    if (validFileNames.Contains(Path.GetFileName(file)))
+                    if (File.Exists(midi))
                     {
-                        _mediaFile = file;
-                        break;
+                        File.Delete(midi);
                     }
-                }
-                if (string.IsNullOrEmpty(_mediaFile)) return;
-
-                var media = new Media(_libVLC, _mediaFile, FromType.FromPath);
-                if (media == null) return;
-
-                _mediaPlayer.Media = media;
-                _mediaPlayer.Play(); //has to start playing to be seekable
-                if (_mediaPlayer.IsSeekable)
-                {
-                    _mediaPlayer.Time = (long)(PlaybackSeconds * 1000) + Parser.Songs[0].VideoStartTime;
-                }
-                videoView.Visible = true;
-                picLastFM.Visible = false;
-            }
-            catch
-            {
-                videoView.Visible = false;
-                picLastFM.Visible = true;
-            }
-        }
-
-        private async Task PlayCHFolder(string outFolder)
-        {            
-            await loadDefaults();
-
-            var ini = Directory.GetFiles(outFolder, "song.ini");
-            if (ini.Count() > 0)
-            {
-                Parser.ReadINIFile(ini[0]);
-                loadDTA();
-            }
-            var artPNG = Directory.GetFiles(outFolder, "album.png");
-            var artJPG = Directory.GetFiles(outFolder, "album.jpg");
-            if (artPNG.Count() > 0)
-            {
-                getImage(artPNG[0]);
-            }
-            else if (artJPG.Count() > 0)
-            {
-                getImage(artJPG[0]);
-            }
-            var midi = Directory.GetFiles(outFolder, "notes.mid");
-            if (midi.Count() > 0)
-            {
-                ReadMidi(midi[0]);
-            }
-            else
-            {
-                var chart = Directory.GetFiles(outFolder, "*.chart");
-                if (chart.Count() > 0)
-                {
-                    var chartMid = ChartToRockBandMidi.ConvertChartToMidi(chart[0]);
-                    var chartMidPath = outFolder + "\\notes.mid";
-                    NAudio.Midi.MidiFile.Export(chartMidPath, chartMid);
-                    if (File.Exists(chartMidPath))
-                    {
-                        ReadMidi(chartMidPath);
-                    }
-                }
-            }    
-            TryPlayCHVideo(outFolder);
-            opusFiles = Directory.GetFiles(outFolder, "*.opus");
-            oggFiles = Directory.GetFiles(outFolder, "*.ogg");
-            if (opusFiles.Count() > 0)
-            {
-                isOpus = true;
-                isOgg = false;
-                isWAV = false;
-                isMP3 = false;
-                isM4A = false;
-                if (opusFiles.Count() > 1)
-                {                    
-                    Height = maxHeight;
-                    picPlayPause.Cursor = Cursors.Hand;
-                    picStop.Cursor = Cursors.Hand;
-                    await StartPlayback();
-                    return;
-                }
-                Height = maxHeight;
-                picPlayPause.Cursor = Cursors.Hand;
-                picStop.Cursor = Cursors.Hand;
-                await StartPlayback();
-            }
-            else if (oggFiles.Count() > 0)
-            {
-                isOpus = false;
-                isOgg = true;
-                isWAV = false;
-                isMP3 = false;
-                isM4A = false;
-                if (oggFiles.Count() > 1)
-                {
-                    Height = maxHeight;
-                    picPlayPause.Cursor = Cursors.Hand;
-                    picStop.Cursor = Cursors.Hand;
-                    await StartPlayback();
-                    return;
-                }
-                Height = maxHeight;
-                picPlayPause.Cursor = Cursors.Hand;
-                picStop.Cursor = Cursors.Hand;
-                await StartPlayback();
-            }
-            else
-            {
-                MessageBox.Show("No .opus or .ogg audio files found, can't play the song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-            }
-        }
-
-        private async Task ExtractPKG(string file)
-        {
-            var folder = Application.StartupPath + "\\visualizer\\";
-            if (!Directory.Exists(folder))
-            {
-                Directory.CreateDirectory(folder);
-            }
-
-            var outFolder = folder + "PKG";
-            Tools.DeleteFolder(outFolder, true);
-            await loadDefaults();
-
-            byte[] dtaBytes = Tools.ReadSongsDTAFromPKG(file);
-            if (dtaBytes != null)
-            {
-                Parser.ReadDTA(dtaBytes);
-            }
-            if (Parser.Songs.Count > 1)
-            {
-                MessageBox.Show("It looks like this is a pack...\nWhat were you expecting me to do with this?\nTry a single song, please",
-                        Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                Tools.DeleteFolder(outFolder, true);
-                return;
-            }
-            if (!Tools.ExtractPS3PKG(file, outFolder))
-            {
-                MessageBox.Show("Failed to process that PKG file, can't Visualize", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
-            var DTA = Directory.GetFiles(outFolder, "songs.dta", SearchOption.AllDirectories);            
-            var internalName = Parser.Songs[0].InternalName;
-            var PNG_PS3 = Directory.GetFiles(outFolder, internalName + "_keep.png_ps3", SearchOption.AllDirectories);
-            var MOGG = Directory.GetFiles(outFolder, internalName + ".mogg", SearchOption.AllDirectories);            
-            loadDTA();
-            getImage(PNG_PS3[0]);            
-            if (!nautilus3.DecM(File.ReadAllBytes(MOGG[0]), false, false, DecryptMode.ToMemory))
-            {
-                MessageBox.Show("Failed to decrypt *.mogg file, can't play audio", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            var edat = Directory.GetFiles(outFolder, "*.edat", SearchOption.AllDirectories);           
-            if (edat.Any())
-            {
-                var rap = GetRapPath(edat[0], Application.StartupPath + "\\bin\\raps\\");
-                if (!string.IsNullOrEmpty(rap)) //retail encryption
-                {
-                    Tools.DecryptRetailEdat(edat[0], edat[0].Replace(".edat", ""), rap);
-                }
-                else //Onyx and Nautilus encryption
-                {
-                    var content_id = GetPKGContentID(file);
-                    var short_id = GetShortContentID(content_id);
-                    var klic = Tools.GetKLIC(short_id);
-                    if (!Tools.DecryptCustomEdat(edat[0], edat[0].Replace(".edat", ""), klic)) //might fail if it's a C3 folder???
-                    {
-                        //try again but with C3 fixed klic
-                        Tools.DecryptCustomEdat(edat[0], edat[0].Replace(".edat", ""));
-                    }
-                }
-            }
-            var midi = Directory.GetFiles(outFolder, "*.mid", SearchOption.AllDirectories);
-            if (midi.Any())
-            {
-                ReadMidi(midi[0]);
-            }
-            //extract audio file for previewing
-            Height = maxHeight;
-            await ProcessAudio();
-        }
-
-        private void ghwtdeWorker_DoWork(object sender, System.ComponentModel.DoWorkEventArgs e)
-        {
-            var fsb1 = Path.GetDirectoryName(GHWTDE_INI_PATH) + "\\Content\\MUSIC\\" + Parser.Songs[0].InternalName + "_1.fsb.xen";
-            var fsb2 = Path.GetDirectoryName(GHWTDE_INI_PATH) + "\\Content\\MUSIC\\" + Parser.Songs[0].InternalName + "_2.fsb.xen";
-            var fsb3 = Path.GetDirectoryName(GHWTDE_INI_PATH) + "\\Content\\MUSIC\\" + Parser.Songs[0].InternalName + "_3.fsb.xen";
-
-            var path = Application.StartupPath + "\\visualizer\\temp\\";
-            if (!Directory.Exists(path))
-            {
-                Directory.CreateDirectory(path);
-            }
-            var decFSB1 = path + Path.GetFileName(fsb1);
-            var decFSB2 = path + Path.GetFileName(fsb2);
-            var decFSB3 = path + Path.GetFileName(fsb3);
-
-            if (Tools.fsbIsEncrypted(fsb1))
-            {
-                var dec = Tools.DecryptFSBFile(fsb1);
-                File.WriteAllBytes(decFSB1, dec);
-                fsb1 = decFSB1;
-            }
-            if (File.Exists(decFSB1) && Tools.fsbIsEncrypted(decFSB1))
-            {
-                MessageBox.Show("File '" + Path.GetFileName(fsb1) + "' is encrypted and I failed to decrypt it\nCan't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Tools.DeleteFile(decFSB1);
-                return;
-            }
-
-            if (Tools.fsbIsEncrypted(fsb2))
-            {
-                var dec = Tools.DecryptFSBFile(fsb2);
-                File.WriteAllBytes(decFSB2, dec);
-                fsb2 = decFSB2;
-            }
-            if (File.Exists(decFSB2) && Tools.fsbIsEncrypted(decFSB2))
-            {
-                MessageBox.Show("File '" + Path.GetFileName(fsb2) + "' is encrypted and I failed to decrypt it\nCan't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Tools.DeleteFile(decFSB2);
-                return;
-            }
-
-            if (Tools.fsbIsEncrypted(fsb3))
-            {
-                var dec = Tools.DecryptFSBFile(fsb3);
-                File.WriteAllBytes(decFSB3, dec);
-                fsb3 = decFSB3;
-            }
-            if (File.Exists(decFSB3) && Tools.fsbIsEncrypted(decFSB3))
-            {
-                MessageBox.Show("File '" + Path.GetFileName(fsb3) + "' is encrypted and I failed to decrypt it\nCan't continue", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                Tools.DeleteFile(decFSB3);
-                return;
-            }
-
-            //extract drum tracks
-            const int frame = 384;//size of each frame of audio
-            const int spacer1 = 1152;//the spacer from one track past the other three
-            const int spacer2 = 768;//the spacer from one track past the other two
-            const int spacer3 = 384;//the spacer from one track past the other
-
-            var kick_audio = GHWTDE_EXT_PATH + "\\drums_1.mp3";
-            var snare_audio = GHWTDE_EXT_PATH + "\\drums_2.mp3";
-            var cymbal_audio = GHWTDE_EXT_PATH + "\\drums_3.mp3";
-            var tom_audio = GHWTDE_EXT_PATH + "\\drums_4.mp3";
-            var guitar_audio = GHWTDE_EXT_PATH + "\\guitar.mp3";
-            var bass_audio = GHWTDE_EXT_PATH + "\\bass.mp3";
-            var vocals_audio = GHWTDE_EXT_PATH + "\\vocals.mp3";
-            var backing_audio = GHWTDE_EXT_PATH + "\\song.mp3";
-            var crowd_audio = GHWTDE_EXT_PATH + "\\crowd.mp3";
-
-            var kick_offset = 0x80;
-            var snare_offset = kick_offset + frame;
-            var cymbal_offset = snare_offset + frame;
-            var tom_offset = cymbal_offset + frame;
-
-            ExtractFSBAudio(fsb1, kick_offset, spacer1, kick_audio);
-            ExtractFSBAudio(fsb1, snare_offset, spacer1, snare_audio);
-            ExtractFSBAudio(fsb1, cymbal_offset, spacer1, cymbal_audio);
-            ExtractFSBAudio(fsb1, tom_offset, spacer1, tom_audio);
-
-            //extract guitar bass vocals
-            var guitar_offset = 0x80;
-            var bass_offset = guitar_offset + frame;
-            var vocals_offset = bass_offset + frame;
-
-            ExtractFSBAudio(fsb2, guitar_offset, spacer2, guitar_audio);
-            ExtractFSBAudio(fsb2, bass_offset, spacer2, bass_audio);
-            ExtractFSBAudio(fsb2, vocals_offset, spacer2, vocals_audio);
-
-            //extract backing and crowd
-            var backing_offset = 0x80;
-            var crowd_offset = backing_offset + frame;
-
-            ExtractFSBAudio(fsb3, backing_offset, spacer3, backing_audio);
-            ExtractFSBAudio(fsb3, crowd_offset, spacer3, crowd_audio);
-        }
-
-        private async void ghwtdeWorker_RunWorkerCompleted(object sender, System.ComponentModel.RunWorkerCompletedEventArgs e)
-        {
-            picWorking.Visible = false;
-
-            mp3Files = Directory.GetFiles(GHWTDE_EXT_PATH, "*.mp3");
-            if (mp3Files.Any())
-            {
-                isMP3 = true;
-                isOgg = false;
-                isOpus = false;
-                isWAV = false;
-                isM4A = false;
-
-                //the metadata doesn't contain song data, let's get it from the mp3 files
-                InitBass();
-                var stream = Bass.BASS_StreamCreateFile(mp3Files[0], 0L, File.ReadAllBytes(mp3Files[0]).Length, BASSFlag.BASS_SAMPLE_FLOAT);
-                var len = Bass.BASS_ChannelGetLength(stream);
-                var totaltime = Bass.BASS_ChannelBytes2Seconds(stream, len); // the total time length
-                Parser.Songs[0].Length = (int)(totaltime * 1000);
-                lblSongLength.Text = Parser.GetSongDuration(Parser.Songs[0].Length.ToString(CultureInfo.InvariantCulture));
-                txtTime.Text = lblSongLength.Text;                             
-
-                if (allowAccessToGHWTDE.Checked)
-                {
-                    Process.Start(GHWTDE_EXT_PATH);
-                }
-
-                Height = maxHeight;
-                picPlayPause.Cursor = Cursors.Hand;
-                picStop.Cursor = Cursors.Hand;
-                PlaybackSeconds = picPreview.Tag.ToString() == "preview" ? 30.0 : 0.0;
-                await StartPlayback();
-            }
-            else
-            {
-                MessageBox.Show("Failed to extract audio files from FSB files, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-            }
-        }
-
-        private void exportGHWTDEAudio_Click(object sender, EventArgs e)
-        {
-            ShowSongSaveMessage((ToolStripMenuItem)(sender), "GHWT:DE");
-        }
-
-        private void allowAccessToGHWTDE_Click(object sender, EventArgs e)
-        {
-            if (allowAccessToGHWTDE.Checked)
-            {
-                MessageBox.Show("With this option enabled, Visualizer will open the temporary folder where the multitrack .mp3 files are located\nCopy them to another folder before you close Visualizer or they will be deleted!", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-        }
-
-        private async void DownloadAlbumArt()
-        {
-            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-
-            string apiKey = "6b579e4522f9846c88cf88b6a44564f5";
-            string url = $"http://ws.audioscrobbler.com/2.0/?method=album.getinfo&api_key={apiKey}&artist={Uri.EscapeDataString(songArtist)}&album={Uri.EscapeDataString(songAlbum)}&format=json";
-
-            try
-            {
-                HttpResponseMessage response = await httpClient.GetAsync(url);
-                response.EnsureSuccessStatusCode();
-
-                string jsonResponse = await response.Content.ReadAsStringAsync();
-                JObject albumInfo = JObject.Parse(jsonResponse);
-
-                // Extract the album art URL (e.g., the largest image)
-                var images = albumInfo["album"]?["image"];
-                string albumArtUrl = null;
-
-                if (images != null)
-                {
-                    // Choose the largest image
-                    foreach (var image in images)
-                    {
-                        if (image?["size"]?.ToString() == "mega")
-                        {
-                            albumArtUrl = image?["#text"]?.ToString();
-                            break;
-                        }
-                    }
-                }
-
-                if (!string.IsNullOrEmpty(albumArtUrl))
-                {
-                    try
-                    {
-                        using (HttpClient client = new HttpClient())
-                        using (response = await client.GetAsync(albumArtUrl))
-                        {
-                            response.EnsureSuccessStatusCode();
-                            using (var stream = await response.Content.ReadAsStreamAsync())
-                            {
-                                picAlbumArt.Image = Image.FromStream(stream);
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show($"Error loading image: {ex.Message}");
-                    }
-
-                }
-                else
-                {
-                    MessageBox.Show("No album art found on last.fm");
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Error downloading album art: {ex.Message}");
+                Debug.WriteLine("Rocksmith MIDI: " + ex.Message);
             }
+
+            // Optional artwork.
+            try
+            {
+                var artFolder = isRS1
+                    ? "GRAssets/AlbumArt/"
+                    : "gfxassets/album_art/";
+
+                var artwork = archive.Files
+                    .Where(f =>
+                        f.Path.StartsWith(
+                            artFolder,
+                            StringComparison.OrdinalIgnoreCase) &&
+                        f.Path.EndsWith(
+                            ".dds",
+                            StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(f => f.Length)
+                    .FirstOrDefault();
+
+                if (artwork != null)
+                {
+                    GameTexture.ConvertDdsToPng(
+                        archive.ReadFile(artwork.Path),
+                        Path.Combine(workspace, "cover.png"));
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(
+                    "Rocksmith artwork: " + ex.Message);
+            }
+
+            return song;
         }
 
-        private void powerGigWorker_DoWork(object sender, System.ComponentModel.DoWorkEventArgs e)
+        private static bool ReadRS1Manifest(string json, out SongData result)
         {
-            if (!Tools.XMASH(XMA_PATH))
+            result = null;
+            try
             {
-                MessageBox.Show("Failed to extract the audio streams from '" + Path.GetFileName(XMA_PATH) + "' - can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                Tools.DeleteFile(XMA_EXT_PATH + "\\xmash.exe");
-                return;
-            }
-            Tools.DeleteFile(XMA_EXT_PATH + "\\xmash.exe");
-            Tools.DeleteFile(XMA_PATH);
+                var manifest = JObject.Parse(json);
+                var entries = manifest["Entries"] as JObject;
 
-            var XMAs = Directory.GetFiles(XMA_EXT_PATH, "*.xma", SearchOption.TopDirectoryOnly);
-            if (XMAs.Count() == 0)
-            {
-                MessageBox.Show("Failed to extract the audio streams from '" + Path.GetFileName(XMA_PATH) + "' - can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
-            }
+                if (entries == null)
+                    return false;
 
-            foreach (var xma in XMAs)
-            {
-                if (!Tools.toWAV(xma))
-                {
-                    MessageBox.Show("Failed to convert XMA file to WAV - can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    Tools.DeleteFile(XMA_EXT_PATH + "\\towav.exe");
-                    return;
-                }
-            }
-            Tools.DeleteFile(XMA_EXT_PATH + "\\towav.exe");
+                var arrangements = entries.Properties()
+                    .Select(p => p.Value["Attributes"] as JObject)
+                    .Where(a => a != null)
+                    .ToList();
 
-            foreach (var xma in XMAs)
-            {
-                Tools.DeleteFile(xma);
-            }
+                if (arrangements.Count == 0)
+                    return false;
 
-            //rename the files based on assumed order
-            wavFiles = Directory.GetFiles(XMA_EXT_PATH, "*.wav");
-            for (var i = wavFiles.Count(); i >= 0; i--)
-            {
-                if (i == wavFiles.Count() - 1)
+                // Prefer a representative instrumental arrangement.
+                var attributes = arrangements.FirstOrDefault(a =>
+                    a.Value<bool?>("RepresentativeArrangement") == true &&
+                    !string.Equals(a.Value<string>("ArrangementName"),
+                        "Vocals", StringComparison.OrdinalIgnoreCase))
+
+                    ?? arrangements.FirstOrDefault(a =>
+                        !string.Equals(a.Value<string>("ArrangementName"),
+                            "Vocals", StringComparison.OrdinalIgnoreCase))
+
+                    ?? arrangements[0];
+
+                var song = new SongData();
+                song.Initialize();
+
+                song.Name = attributes.Value<string>("SongName") ?? "";
+                song.Artist = attributes.Value<string>("ArtistName") ?? "";
+                song.Album = attributes.Value<string>("AlbumName") ?? "";
+                song.ShortName = attributes.Value<string>("SongKey") ?? "";
+                song.YearReleased = attributes.Value<int?>("SongYear") ?? 0;
+
+                string genre = attributes.Value<string>("Genre") ?? "";
+
+                song.Genre = genre.StartsWith("PLACEHOLDER",
+                    StringComparison.OrdinalIgnoreCase) ? "" : genre;
+
+                song.VocalParts = arrangements.Any(a =>
+                    string.Equals(a.Value<string>("ArrangementName"),
+                        "Vocals", StringComparison.OrdinalIgnoreCase)) ? 1 : 0;
+
+                if (string.IsNullOrWhiteSpace(song.Name) ||
+                    string.IsNullOrWhiteSpace(song.Artist))
                 {
-                    File.Move(wavFiles[i], XMA_EXT_PATH + "\\song.wav");
+                    return false;
                 }
-                else if (i == wavFiles.Count() - 2)
+
+                foreach (var arrangement in arrangements)
                 {
-                    File.Move(wavFiles[i], XMA_EXT_PATH + "\\guitar.wav");
-                }
-                else if (i == wavFiles.Count() - 3)
-                {
-                    File.Move(wavFiles[i], XMA_EXT_PATH + "\\vocals.wav");
-                }
-                else if (i <= wavFiles.Count() - 4)
-                {                    
-                    switch (i) 
+                    var instrument = (arrangement.Value<string>(
+                        "ArrangementName") ?? "")
+                        .ToLowerInvariant()
+                        .Replace(" ", "");
+
+                    var rawDifficulty =
+                        arrangement.Value<double?>("SongDifficulty") ?? 0;
+
+                    var difficulty = (int)Math.Max(1,
+                        Math.Min(7, Math.Ceiling(rawDifficulty / 2.0)));
+
+                    switch (instrument)
                     {
-                        case 0:
-                            File.Move(wavFiles[i], XMA_EXT_PATH + "\\drums_1.wav");
-                            return;
-                        case 1:
-                            File.Move(wavFiles[i - 1], XMA_EXT_PATH + "\\drums_1.wav");
-                            File.Move(wavFiles[i], XMA_EXT_PATH + "\\drums_2.wav");
-                            return;
-                        case 2:
-                            File.Move(wavFiles[i - 3], XMA_EXT_PATH + "\\drums_1.wav");
-                            File.Move(wavFiles[i - 1], XMA_EXT_PATH + "\\drums_2.wav");
-                            File.Move(wavFiles[i], XMA_EXT_PATH + "\\drums_3.wav");
-                            return;
-                        case 3:
-                            File.Move(wavFiles[i - 3], XMA_EXT_PATH + "\\drums_1.wav");
-                            File.Move(wavFiles[i - 2], XMA_EXT_PATH + "\\drums_2.wav");
-                            File.Move(wavFiles[i - 1], XMA_EXT_PATH + "\\drums_3.wav");
-                            File.Move(wavFiles[i], XMA_EXT_PATH + "\\drums_4.wav");
-                            return;
+                        case "lead":
+                        case "combo":
+                        case "singlenote":
+                        case "guitar":
+                            song.GuitarDiff = Math.Max(
+                                song.GuitarDiff, difficulty);
+                            break;
+
+                        case "rhythm":
+                        case "chord":
+                            song.RhythmDiff = Math.Max(
+                                song.RhythmDiff, difficulty);
+                            break;
+
+                        case "bass":
+                            song.BassDiff = Math.Max(
+                                song.BassDiff, difficulty);
+                            break;
+
+                        case "vocals":
+                            song.VocalsDiff = 1;
+                            break;
                     }
                 }
+
+                result = song;
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Rocksmith 2012 manifest: " + ex);
+                return false;
             }
         }
 
-        private async void powerGigWorker_RunWorkerCompleted(object sender, System.ComponentModel.RunWorkerCompletedEventArgs e)
+        public static bool ReadHSAN(string json, out SongData result)
         {
-            picWorking.Visible = false;
+            result = null;
 
-            wavFiles = Directory.GetFiles(XMA_EXT_PATH, "*.wav");
-            if (wavFiles.Any())
+            try
             {
-                isWAV = true;
-                isMP3 = false;
-                isOgg = false;
-                isOpus = false;
-                isM4A = false;
+                var root = JObject.Parse(json);
+                var entries = root["Entries"] as JObject;
 
-                //the metadata doesn't contain song data, let's get it from the mp3 files
-                InitBass();
-                var stream = Bass.BASS_StreamCreateFile(wavFiles[0], 0L, File.ReadAllBytes(wavFiles[0]).Length, BASSFlag.BASS_SAMPLE_FLOAT);
-                var len = Bass.BASS_ChannelGetLength(stream);
-                var totaltime = Bass.BASS_ChannelBytes2Seconds(stream, len); // the total time length
-                Parser.Songs[0].Length = (int)(totaltime * 1000);
-                lblSongLength.Text = Parser.GetSongDuration(Parser.Songs[0].Length.ToString(CultureInfo.InvariantCulture));
-                txtTime.Text = lblSongLength.Text;
+                if (entries == null)
+                    return false;
 
-                if (allowAccessToPowerGig.Checked)
+                var arrangements = entries.Properties()
+                    .Select(p => p.Value["Attributes"] as JObject)
+                    .Where(a => a != null)
+                    .ToList();
+
+                // Find an arrangement containing complete song metadata.
+                var metadata = arrangements
+                    .Where(a => a["SongName"] != null &&
+                                a["ArtistName"] != null)
+                    .OrderByDescending(a =>
+                        a.Value<int?>("Representative") ?? 0)
+                    .FirstOrDefault();
+
+                if (metadata == null)
+                    return false;
+
+                var song = new SongData();
+                song.Initialize();
+
+                song.ChartAuthor = "Rocksmith 2014";
+                song.Name = metadata.Value<string>("SongName") ?? "";
+                song.Artist = metadata.Value<string>("ArtistName") ?? "";
+                song.Album = metadata.Value<string>("AlbumName") ?? "";
+                song.InternalName = metadata.Value<string>("SongKey") ?? "";
+
+                song.YearReleased =
+                    metadata.Value<int?>("SongYear") ?? 0;
+
+                song.Length = Convert.ToInt32(
+                    (metadata.Value<double?>("SongLength") ?? 0)
+                    * 1000.0);
+
+                // Prefer representative arrangements over alternate ones.
+                foreach (var arrangement in arrangements
+                    .OrderBy(a => a.Value<int?>("Representative") ?? 0))
                 {
-                    Process.Start(XMA_EXT_PATH);
+                    var instrument =
+                        arrangement.Value<string>("ArrangementName") ?? "";
+
+                    var difficulty = GetRocksmithDifficulty(arrangement);
+
+                    switch (instrument.ToLowerInvariant())
+                    {
+                        case "lead":
+                            song.GuitarDiff = difficulty;
+                            break;
+
+                        case "rhythm":
+                            song.RhythmDiff = difficulty;
+                            break;
+
+                        case "bass":
+                            song.BassDiff = difficulty;
+                            break;
+
+                        case "vocals":
+                        case "jvocals":
+                            song.VocalsDiff = 1;
+                            break;
+                    }
+                }
+
+                result = song;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Error parsing HSAN: " + ex.Message);
+                return false;
+            }
+        }
+
+        private async Task ExtractPsArc(string file)
+        {
+            await loadDefaults().ConfigureAwait(true);
+
+            picWorking.Visible = true;
+
+            try
+            {
+                var workspace =
+                    CreateSongWorkSubfolder("rocksmith");
+
+                bool isRS1 = Path.GetExtension(file).Equals(
+                    ".dat", StringComparison.OrdinalIgnoreCase);
+
+                var timer = Stopwatch.StartNew();
+
+                var song = await Task.Run(() =>
+                {
+                    if (isRS1)
+                    {
+                        var decrypted = Path.Combine(
+                            workspace, "decrypted.psarc");
+
+                        if (!RocksmithConverter2012.TryDecryptDATFile(
+                            file, decrypted))
+                        {
+                            throw new InvalidDataException(
+                                "Unable to decrypt Rocksmith DAT.");
+                        }
+
+                        using (var outer =
+                            new RocksmithPsarc(decrypted))
+                        using (var archive =
+                            OpenRS1SongArchive(outer))
+                        {
+                            return PrepareRocksmithAssets(
+                                archive, true, workspace);
+                        }
+                    }
+
+                    using (var archive = new RocksmithPsarc(
+                        ResolveRocksmithArchive(file)))
+                    {
+                        return PrepareRocksmithAssets(
+                            archive, false, workspace);
+                    }
+
+                }).ConfigureAwait(true);
+
+                Debug.WriteLine(
+                    "Rocksmith preparation: " +
+                    timer.ElapsedMilliseconds + " ms");
+
+                Parser.Songs = new List<SongData> { song };
+
+                // Validate audio and determine its actual duration.
+                rsAudioFile = Path.Combine(
+                    workspace, "backing.wem");
+
+                InitBass();
+
+                var stream = BASS_VGMSTREAM_StreamCreate(
+                    rsAudioFile,
+                    BASSFlag.BASS_STREAM_DECODE |
+                    BASSFlag.BASS_SAMPLE_FLOAT);
+
+                if (stream == 0)
+                {
+                    throw new InvalidDataException(
+                        "Unable to open Rocksmith audio: " +
+                        Bass.BASS_ErrorGetCode());
+                }
+
+                try
+                {
+                    var bytes = Bass.BASS_ChannelGetLength(stream);
+
+                    if (bytes > 0)
+                    {
+                        song.Length = (int)Math.Round(
+                            Bass.BASS_ChannelBytes2Seconds(
+                                stream, bytes) * 1000.0);
+                    }
+                }
+                finally
+                {
+                    Bass.BASS_StreamFree(stream);
+                }
+
+                // Preserve known pro instrument metadata.
+                song.ProGuitarDiff = Math.Max(
+                    song.GuitarDiff, song.RhythmDiff);
+
+                song.ProBassDiff = song.BassDiff;
+
+                // Optional synchronized vocals.
+                var midi = Path.Combine(workspace, "notes.mid");
+
+                bool hasLyrics = false;
+
+                if (HasMidiHeader(midi))
+                {
+                    try
+                    {
+                        MIDITools.Initialize(true);
+
+                        if (MIDITools.ReadMIDIFile(midi, 170, true))
+                        {
+                            song.BPM = MIDITools.MIDIInfo.AverageBPM;
+
+                            hasLyrics =
+                                MIDITools.LyricsVocals.Lyrics.Any() &&
+                                MIDITools.PhrasesVocals.Phrases.Any();
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine(
+                            "Rocksmith lyrics: " + ex.Message);
+
+                        MIDITools.Initialize(true);
+                    }
+                }
+
+                if (hasLyrics)
+                {
+                    song.VocalsDiff = 1;
+                    song.VocalParts = 1;
+                }
+
+                isWEM = true;
+
+                loadDTA();
+
+                lblLyrics.Visible = hasLyrics;
+
+                // Artwork
+                var art = Path.Combine(workspace, "cover.png");
+
+                if (File.Exists(art))
+                {
+                    getImage(art);
                 }
 
                 Height = maxHeight;
                 picPlayPause.Cursor = Cursors.Hand;
                 picStop.Cursor = Cursors.Hand;
-                await StartPlayback();
+
+                if (picAutoPlay.Tag.ToString() == "autoplay")
+                {
+                    await StartPlayback().ConfigureAwait(true);
+                }
             }
-            else
+            catch
             {
-                MessageBox.Show("Failed to extract audio files from the XMA file, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                StopPlayback();
+
+                ClearSongWorkFolder();
+
+                rsAudioFile = null;
+                isWEM = false;
+
+                picPlayPause.Cursor = Cursors.No;
+                picStop.Cursor = Cursors.No;
+
+                throw;
+            }
+            finally
+            {
+                picWorking.Visible = false;
             }
         }
+
+        private static RocksmithPsarc OpenRS1SongArchive(RocksmithPsarc outer)
+        {
+            var entry = outer.Files
+                .Where(f => f.Path.EndsWith(".psarc",
+                    StringComparison.OrdinalIgnoreCase))
+                .Where(f => !Path.GetFileName(f.Path)
+                    .StartsWith("DLC_Tone_",
+                        StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => f.Length)
+                .FirstOrDefault();
+
+            if (entry == null)
+                throw new InvalidDataException(
+                    "No Rocksmith song archive found.");
+
+            return new RocksmithPsarc(outer.ReadFile(entry.Path));
+        }
+
+        private bool ReadRS1Manifest(string json)
+        {
+            try
+            {
+                var manifest = JObject.Parse(json);
+                var entries = manifest["Entries"] as JObject;
+
+                if (entries == null)
+                    return false;
+
+                var arrangements = entries.Properties()
+                    .Select(p => p.Value["Attributes"] as JObject)
+                    .Where(a => a != null)
+                    .ToList();
+
+                if (arrangements.Count == 0)
+                    return false;
+
+                // Prefer a representative instrumental arrangement.
+                var attributes = arrangements.FirstOrDefault(a =>
+                    a.Value<bool?>("RepresentativeArrangement") == true &&
+                    !string.Equals(a.Value<string>("ArrangementName"),
+                        "Vocals", StringComparison.OrdinalIgnoreCase))
+
+                    ?? arrangements.FirstOrDefault(a =>
+                        !string.Equals(a.Value<string>("ArrangementName"),
+                            "Vocals", StringComparison.OrdinalIgnoreCase))
+
+                    ?? arrangements[0];
+
+                var song = new SongData();
+                song.Initialize();
+
+                song.Name = attributes.Value<string>("SongName") ?? "";
+                song.Artist = attributes.Value<string>("ArtistName") ?? "";
+                song.Album = attributes.Value<string>("AlbumName") ?? "";
+                song.ShortName = attributes.Value<string>("SongKey") ?? "";
+                song.YearReleased = attributes.Value<int?>("SongYear") ?? 0;
+
+                string genre = attributes.Value<string>("Genre") ?? "";
+
+                song.Genre = genre.StartsWith("PLACEHOLDER",
+                    StringComparison.OrdinalIgnoreCase) ? "" : genre;
+
+                song.VocalParts = arrangements.Any(a =>
+                    string.Equals(a.Value<string>("ArrangementName"),
+                        "Vocals", StringComparison.OrdinalIgnoreCase)) ? 1 : 0;
+
+                if (string.IsNullOrWhiteSpace(song.Name) ||
+                    string.IsNullOrWhiteSpace(song.Artist))
+                {
+                    return false;
+                }
+
+                Parser.Songs = new List<SongData> { song };
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Rocksmith 2012 manifest: " + ex);
+                return false;
+            }
+        }
+
+        private static short GetRocksmithDifficulty(JObject arrangement)
+        {
+            double difficulty =
+                arrangement.Value<double?>("SongDifficulty") ?? 0;
+
+            return (short)Math.Max(1,
+                Math.Min(7, Math.Ceiling(difficulty * 7)));
+        }
+
+        public bool ReadHSAN(string json)
+        {
+            Parser.Songs = new List<SongData>();
+
+            try
+            {
+                var root = JObject.Parse(json);
+                var entries = root["Entries"] as JObject;
+
+                if (entries == null)
+                    return false;
+
+                var arrangements = entries.Properties()
+                    .Select(p => p.Value["Attributes"] as JObject)
+                    .Where(a => a != null)
+                    .ToList();
+
+                // Find an arrangement containing complete song metadata.
+                var metadata = arrangements
+                    .Where(a => a["SongName"] != null &&
+                                a["ArtistName"] != null)
+                    .OrderByDescending(a =>
+                        a.Value<int?>("Representative") ?? 0)
+                    .FirstOrDefault();
+
+                if (metadata == null)
+                    return false;
+
+                var song = new SongData();
+                song.Initialize();
+
+                song.ChartAuthor = "Rocksmith 2014";
+                song.Name = metadata.Value<string>("SongName") ?? "";
+                song.Artist = metadata.Value<string>("ArtistName") ?? "";
+                song.Album = metadata.Value<string>("AlbumName") ?? "";
+                song.InternalName = metadata.Value<string>("SongKey") ?? "";
+
+                song.YearReleased =
+                    metadata.Value<int?>("SongYear") ?? 0;
+
+                song.Length = Convert.ToInt32(
+                    (metadata.Value<double?>("SongLength") ?? 0)
+                    * 1000.0);
+
+                // Prefer representative arrangements over alternate ones.
+                foreach (var arrangement in arrangements
+                    .OrderBy(a => a.Value<int?>("Representative") ?? 0))
+                {
+                    var instrument =
+                        arrangement.Value<string>("ArrangementName") ?? "";
+
+                    var difficulty = GetRocksmithDifficulty(arrangement);
+
+                    switch (instrument.ToLowerInvariant())
+                    {
+                        case "lead":
+                            song.GuitarDiff = difficulty;
+                            break;
+
+                        case "rhythm":
+                            song.RhythmDiff = difficulty;
+                            break;
+
+                        case "bass":
+                            song.BassDiff = difficulty;
+                            break;
+
+                        case "vocals":
+                        case "jvocals":
+                            song.VocalsDiff = 1;
+                            break;
+                    }
+                }
+
+                Parser.Songs.Add(song);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Error parsing HSAN: " + ex.Message);
+                return false;
+            }
+        }
+
+        string rsAudioFile;
+
+        private async Task PlayARCFolder(string albumArt, string midiFile, string audioFile)
+        {
+            if (File.Exists(albumArt))
+            {
+                getImage(albumArt);
+            }
+            loadDTA();
+            try
+            {
+                if (MIDITools.LyricsVocals.Lyrics.Any() || MIDITools.PhrasesVocals.Phrases.Any())
+                {
+                    lblLyrics.Visible = true;
+                }
+                else
+                {
+                    lblLyrics.Visible = false;
+                }
+            }
+            catch
+            {
+                lblLyrics.Visible = false;
+            }
+            isMP3 = false;
+            isOpus = false;
+            isWAV = false;
+            isOgg = false;
+            isFortniteMultichannel = false;
+            isWEM = true;
+            Height = maxHeight;
+            picPlayPause.Cursor = Cursors.Hand;
+            picStop.Cursor = Cursors.Hand;
+            PlaybackSeconds = picPreview.Tag.ToString() == "preview" ? 30.0 : 0.0;
+            rsAudioFile = audioFile;
+            await StartPlayback().ConfigureAwait(true);           
+        }
+
+        private async Task ExtractSNG(string file)
+        {
+            await loadDefaults().ConfigureAwait(true);
+
+            var outFolder = CreateSongWorkSubfolder("extracted");
+
+            var success = await Tools.ExtractSNG(file, outFolder)
+                .ConfigureAwait(true);
+
+            if (!success ||
+                (!File.Exists(Path.Combine(outFolder, "song.ini")) &&
+                 !File.Exists(Path.Combine(outFolder, "song.fnf"))))
+            {
+                ClearSongWorkFolder();
+                return;
+            }
+
+            await PlayCHFolder(outFolder, false)
+                .ConfigureAwait(true);
+        }
+
+        private void PrepareSongVideo(string folder)
+        {
+            _songVideoPath = null;
+
+            try
+            {
+                var song = Parser.Songs.FirstOrDefault();
+
+                // Respect the explicit video tag.
+                if (song != null &&
+                    !string.IsNullOrWhiteSpace(song.VideoFile))
+                {
+                    var path = Path.Combine(folder, song.VideoFile);
+
+                    if (File.Exists(path))
+                    {
+                        _songVideoPath = path;
+                        return;
+                    }
+                }
+
+                // Fall back to conventional filenames.
+                var preferredNames = new[]
+                {
+            "video.mp4",
+            "video.webm",
+            "background.avi",
+            "background.mp4",
+            "bg.mp4",
+            "bg.webm"
+        };
+
+                foreach (var name in preferredNames)
+                {
+                    var path = Path.Combine(folder, name);
+
+                    if (File.Exists(path))
+                    {
+                        _songVideoPath = path;
+                        return;
+                    }
+                }
+
+                // Finally, look for other video filenames.
+                _songVideoPath = Directory.EnumerateFiles(folder)
+                    .FirstOrDefault(file =>
+                    {
+                        var extension = Path.GetExtension(file)
+                            .ToLowerInvariant();
+
+                        return (extension == ".mp4" ||
+                                extension == ".webm" ||
+                                extension == ".avi" ||
+                                extension == ".mkv") &&
+                               !Path.GetFileNameWithoutExtension(file)
+                                   .Equals("preview",
+                                       StringComparison.OrdinalIgnoreCase);
+                    });
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Error locating video: " + ex);
+            }
+        }
+
+        private static string[] FindLooseAudioFiles(string folder)
+        {
+            foreach (var extension in new[]
+            {
+        "*.opus", "*.mp3", "*.wav", "*.ogg"
+    })
+            {
+                var files = Directory.GetFiles(
+                    folder, extension, SearchOption.TopDirectoryOnly)
+                    .Where(f => !Path.GetFileNameWithoutExtension(f)
+                        .Equals("preview",
+                            StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+
+                if (files.Length > 0)
+                {
+                    return files;
+                }
+            }
+
+            return Array.Empty<string>();
+        }
+
+        private void ConfigureLooseAudioFiles(string[] files)
+        {
+            if (files == null || files.Length == 0)
+            {
+                throw new InvalidDataException(
+                    "No supported audio files found.");
+            }
+
+            var extension = Path.GetExtension(files[0])
+                .ToLowerInvariant();
+
+            isOpus = extension == ".opus";
+            isOgg = extension == ".ogg";
+            isMP3 = extension == ".mp3";
+            isWAV = extension == ".wav";
+
+            opusFiles = isOpus ? files : Array.Empty<string>();
+            oggFiles = isOgg ? files : Array.Empty<string>();
+            mp3Files = isMP3 ? files : Array.Empty<string>();
+            wavFiles = isWAV ? files : Array.Empty<string>();
+        }
+
+        private async Task PlayCHFolder(
+        string outFolder, bool resetSong = true)
+        {
+            if (IsFortniteFolder(outFolder))
+            {
+                await PlayFNFFolder(outFolder, resetSong)
+                    .ConfigureAwait(true);
+
+                return;
+            }
+
+            if (resetSong)
+            {
+                await loadDefaults().ConfigureAwait(true);
+            }
+
+            var ini = Path.Combine(outFolder, "song.ini");
+
+            if (!File.Exists(ini) ||
+                !Parser.ReadINIFile(ini) ||
+                !Parser.Songs.Any())
+            {
+                MessageBox.Show(
+                    "Could not read song.ini",
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Exclamation);
+
+                return;
+            }
+
+            loadDTA();
+
+            var song = Parser.Songs[0];
+
+            // Album artwork
+            var art = new[]
+            {
+                Path.Combine(outFolder, "album.png"),
+                Path.Combine(outFolder, "album.jpg"),
+                Path.Combine(outFolder, "album.jpeg")
+            }.FirstOrDefault(File.Exists);
+
+            if (!string.IsNullOrEmpty(art))
+            {
+                getImage(art);
+            }
+
+            // Discover chart files
+            var midi = Path.Combine(outFolder, "notes.mid");
+
+            var chart = Path.Combine(outFolder, "notes.chart");
+
+            if (!File.Exists(chart))
+            {
+                chart = Directory.GetFiles(
+                    outFolder, "*.chart",
+                    SearchOption.TopDirectoryOnly)
+                    .FirstOrDefault();
+            }
+
+            if (!HasMidiHeader(midi) &&
+                !string.IsNullOrWhiteSpace(song.ShortName) &&
+                song.ShortName.IndexOfAny(
+                    Path.GetInvalidFileNameChars()) < 0)
+            {
+                midi = Path.Combine(
+                    outFolder, song.ShortName + ".mid");
+            }
+
+            try
+            {
+                if (!string.IsNullOrEmpty(chart) &&
+                    (song.IsSoundSystem || !HasMidiHeader(midi)))
+                {
+                    var converted =
+                        ChartToRockBandMidi.ConvertChartToMidi(
+                            chart, song.IsSoundSystem);
+
+                    var output = Path.Combine(
+                        GetSongWorkFolder(), "notes.mid");
+
+                    NAudio.Midi.MidiFile.Export(output, converted);
+
+                    if (HasMidiHeader(output))
+                    {
+                        midi = output;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("Chart conversion: " + ex.Message);
+            }
+
+            ReadOptionalRockBandMidi(midi);
+
+            ConfigureLooseAudioFiles(FindLooseAudioFiles(outFolder));
+
+            PrepareSongVideo(outFolder);
+
+            Height = maxHeight;
+            picPlayPause.Cursor = Cursors.Hand;
+            picStop.Cursor = Cursors.Hand;
+
+            await StartPlayback().ConfigureAwait(true);
+        }
+
+        private long GetVideoTime(double audioSeconds)
+        {
+            if (Parser.Songs == null || !Parser.Songs.Any())
+                return 0;
+
+            var song = Parser.Songs[0];
+
+            return (long)Math.Round(
+                audioSeconds * 1000.0
+                - BassBuffer
+                + song.VideoStartTime
+                - song.AudioOffset);
+        }
+
+        private void ShowSongVideo(bool visible)
+        {
+            videoView.Visible = visible;
+            picLastFM.Visible = !visible;
+
+            if (visible)
+            {
+                videoView.BringToFront();
+            }
+        }
+
+        private void SynchronizeSongVideo(
+    double audioSeconds,
+    bool play,
+    bool force = false)
+        {
+            if (_videoClosing ||
+                !autoplayMusicVideos.Checked ||
+                string.IsNullOrEmpty(_songVideoPath))
+            {
+                return;
+            }
+
+            if (!force)
+            {
+                if (_videoSyncClock.ElapsedMilliseconds <
+                        VideoSyncInterval ||
+                    !_vlcQueue.IsCompleted)
+                {
+                    return;
+                }
+            }
+
+            _videoSyncClock.Restart();
+
+            var path = _songVideoPath;
+            var targetTime = GetVideoTime(audioSeconds);
+
+            int requestVersion = Interlocked.Increment(
+                ref _videoRequestVersion);
+
+            ShowSongVideo(targetTime >= 0);
+
+            _ = QueueVlcOperation(() =>
+            {
+                // Ignore outdated seek requests.
+                if (requestVersion !=
+                    Volatile.Read(ref _videoRequestVersion))
+                {
+                    return;
+                }
+
+                // The video has not reached its start time yet.
+                if (targetTime < 0)
+                {
+                    if (_mediaPlayer.IsPlaying)
+                    {
+                        _mediaPlayer.SetPause(true);
+                    }
+
+                    return;
+                }
+
+                // Load the media only when needed.
+                if (_currentVlcMedia == null)
+                {
+                    _currentVlcMedia = new Media(
+                        _libVLC,
+                        path,
+                        FromType.FromPath,
+                        "input-repeat=1000");
+
+                    _mediaPlayer.Media = _currentVlcMedia;
+                }
+
+                if (play)
+                {
+                    if (_mediaPlayer.State == VLCState.Paused)
+                    {
+                        _mediaPlayer.SetPause(false);
+                    }
+                    else if (!_mediaPlayer.IsPlaying &&
+                             _mediaPlayer.State != VLCState.Opening &&
+                             _mediaPlayer.State != VLCState.Buffering)
+                    {
+                        _mediaPlayer.Play();
+                    }
+                }
+                else if (_mediaPlayer.IsPlaying)
+                {
+                    _mediaPlayer.SetPause(true);
+                }
+
+                if (!_mediaPlayer.IsSeekable)
+                    return;
+
+                var position = targetTime;
+                var duration = _mediaPlayer.Length;
+
+                if (duration > 0)
+                {
+                    position %= duration;
+                }
+
+                long difference = Math.Abs(
+                    position - _mediaPlayer.Time);
+
+                if (duration > 0)
+                {
+                    difference %= duration;
+                    difference = Math.Min(
+                        difference, duration - difference);
+                }
+
+                if (force || difference > VideoSyncTolerance)
+                {
+                    _mediaPlayer.Time = position;
+                }
+            });
+        }
+        private async Task ExtractPS3PKG(string file)
+        {
+            var dtaBytes = Tools.ReadSongsDTAFromPKG(file);
+            var parser = new DTAParser();
+
+            if (dtaBytes == null ||
+                !parser.ReadDTA(dtaBytes) ||
+                !parser.Songs.Any())
+            {
+                throw new InvalidDataException(
+                    "Unable to read song metadata from the PS3 package.");
+            }
+
+            if (parser.Songs.Count != 1)
+            {
+                throw new InvalidDataException(
+                    "Please select a single song, not a pack.");
+            }
+
+            await loadDefaults().ConfigureAwait(true);
+
+            var outFolder = CreateSongWorkSubfolder("ps3");
+
+            if (!Tools.ExtractPS3PKG(file, outFolder))
+            {
+                throw new InvalidDataException(
+                    "Failed to extract the PS3 package.");
+            }
+
+            var dta = Directory.GetFiles(
+                outFolder, "songs.dta", SearchOption.AllDirectories);
+
+            if (dta.Length != 1)
+            {
+                throw new InvalidDataException(
+                    "Unable to locate a single songs.dta in the package.");
+            }
+
+            await LoadRockBandDta(dta[0], false).ConfigureAwait(true);
+        }
+
+        public bool ExtractFPKG(
+            string pkgPath,
+            string outPath,
+            bool requireSingleSong = true,
+            string passcode = null)
+        {
+            if (!File.Exists(pkgPath) ||
+                string.IsNullOrWhiteSpace(outPath))
+            {
+                return false;
+            }
+
+            if (Tools.GetPkgType(pkgPath) != PkgType.PS4)
+            {
+                MessageBox.Show("Not a valid PS4 .pkg file", "Visualizer", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+
+                return false;
+            }
+
+            try
+            {
+                string root = Path.GetFullPath(outPath);
+                Tools.DeleteFolder(root, true);
+                Directory.CreateDirectory(root);
+
+                // Require an empty extraction directory.
+                if (Directory.EnumerateFileSystemEntries(root).Any()) return false;
+
+                string rootPrefix = root.TrimEnd(
+                    Path.DirectorySeparatorChar,
+                    Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+
+                // Read the package metadata without memory mapping.
+                Pkg pkg;
+
+                using (var s = File.OpenRead(pkgPath))
+                {
+                    pkg = new PkgReader(s).ReadPkg();
+                }
+
+                var ekpfs = EkPfsFromPasscode(pkg, passcode);
+
+                long pfsOffset = checked((long)pkg.Header.pfs_image_offset);
+                long pfsSize = checked((long)pkg.Header.pfs_image_size);
+
+                // Open the package using a regular FileStream.
+                using (var fs = File.OpenRead(pkgPath))
+                {
+                    if (pfsOffset < 0 ||
+                        pfsSize <= 0 ||
+                        pfsOffset > fs.Length ||
+                        pfsSize > fs.Length - pfsOffset)
+                    {
+                        throw new InvalidDataException("Invalid PFS image offset or size.");
+                    }
+
+                    using (var reader = new LibOrbisPkg.Util.StreamReader(
+                        fs, pfsOffset))
+                    {
+                        var outerPfs = new PfsReader(
+                            reader,
+                            pkg.Header.pfs_flags,
+                            ekpfs,
+                            null,
+                            null);
+
+                        var pfsImage = outerPfs.GetFile("pfs_image.dat");
+
+                        if (pfsImage == null)
+                        {
+                            throw new InvalidDataException(
+                                "Missing inner PFS image.");
+                        }
+
+                        var inner = new PfsReader(
+                            new PFSCReader(pfsImage.GetView()));
+
+                        var files = inner.GetAllFiles().ToList();
+
+                        int songCount = files.Count(f =>
+                            f.FullName.EndsWith(
+                                ".songdta_ps4",
+                                StringComparison.OrdinalIgnoreCase));
+
+                        if (songCount == 0)
+                        {
+                            MessageBox.Show(
+                                $"{Path.GetFileName(pkgPath)}\n" +
+                                "No Rock Band 4 song metadata was found in this .pkg file.",
+                                "Visualizer",
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Warning);
+
+                            return false;
+                        }
+
+                        if (requireSingleSong && songCount > 1)
+                        {
+                            MessageBox.Show(
+                                $"{Path.GetFileName(pkgPath)}\n" +
+                                $"This package contains {songCount} songs.\n" +
+                                "Visualizer only supports individual song .pkg files.\n" +
+                                "Try dePACKing with Quick Pack Editor.",
+                                "Visualizer",
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Warning);
+
+                            return false;
+                        }
+
+                        // Reuse a single 64 KB buffer for all files.
+                        var buffer = new byte[0x10000];
+
+                        foreach (var f in files)
+                        {
+                            string relativePath = f.FullName
+                                .Replace('\\', '/')
+                                .TrimStart('/');
+
+                            // Reject unsafe archive filenames.
+                            var parts = relativePath.Split('/');
+
+                            if (parts.Any(p =>
+                                string.IsNullOrEmpty(p) ||
+                                p == "." ||
+                                p == ".." ||
+                                p.IndexOfAny(
+                                    Path.GetInvalidFileNameChars()) >= 0))
+                            {
+                                throw new IOException("Invalid archive path: " + f.FullName);
+                            }
+
+                            string path = Path.GetFullPath(
+                                Path.Combine(
+                                    root,
+                                    relativePath.Replace(
+                                        '/', Path.DirectorySeparatorChar)));
+
+                            // Never extract outside the destination.
+                            if (!path.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                            {
+                                throw new IOException("Unsafe archive path: " + f.FullName);
+                            }
+
+                            Directory.CreateDirectory(
+                                Path.GetDirectoryName(path));
+
+                            long remaining = f.size;
+                            long position = 0;
+
+                            using (var view = f.GetView())
+                            using (var file = new FileStream(
+                                path,
+                                FileMode.CreateNew,
+                                FileAccess.Write))
+                            {
+                                file.SetLength(remaining);
+
+                                while (remaining > 0)
+                                {
+                                    int toRead = (int)Math.Min(
+                                        remaining, buffer.Length);
+
+                                    view.Read(
+                                        position, buffer, 0, toRead);
+
+                                    file.Write(buffer, 0, toRead);
+
+                                    position += toRead;
+                                    remaining -= toRead;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("FPKG extraction failed: " + ex);
+                return false;
+            }
+        }
+
+        private static byte[] EkPfsFromPasscode(Pkg pkg, string passcode)
+        {
+            if (passcode == null || passcode == "" || passcode == "fake")
+                return pkg.GetEkpfs();
+            else
+                return LibOrbisPkg.Util.Crypto.ComputeKeys(pkg.Header.content_id, passcode, 1);
+        }
+
+        private async Task ExtractPS4PKG(string file)
+        {
+            await loadDefaults().ConfigureAwait(true);
+
+            var outFolder = CreateSongWorkSubfolder("ps4");
+
+            if (!ExtractFPKG(file, outFolder))
+                return;
+
+            var dta = Directory.GetFiles(
+                outFolder,
+                "*.songdta_ps4",
+                SearchOption.AllDirectories);
+
+            if (dta.Length != 1)
+                return;
+
+            await loadPS4Files(dta[0], false)
+                .ConfigureAwait(true);
+        }                    
 
         private void exportPowerGigAudio_Click(object sender, EventArgs e)
         {
             ShowSongSaveMessage((ToolStripMenuItem)(sender), "Power Gig");
         }
 
-        private void allowAccessToPowerGig_Click(object sender, EventArgs e)
+        private static SongData CreateRockRevolutionMetadata(
+    RockRevolutionSong rrSong)
         {
-            if (allowAccessToPowerGig.Checked)
-            {
-                MessageBox.Show("With this option enabled, Visualizer will open the temporary folder where the multitrack .wav files are located\nCopy them to another folder before you close Visualizer or they will be deleted!", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
+            var song = new SongData();
+            song.Initialize();
+
+            song.Name = rrSong.Title;
+            song.Artist = rrSong.Artist;
+            song.InternalName = rrSong.SongID;
+            song.ShortName = rrSong.SongID;
+            song.ChartAuthor = "Zoë Mode";
+
+            song.YearReleased = rrSong.Year;
+            song.Length = rrSong.Length;
+            song.BPM = rrSong.BPM;
+
+            song.PreviewStart = rrSong.PreviewStart;
+            song.PreviewEnd = rrSong.PreviewEnd;
+
+            song.GuitarDiff = rrSong.GuitarDifficulty;
+            song.BassDiff = rrSong.BassDifficulty;
+            song.DrumsDiff = rrSong.DrumsDifficulty;
+
+            song.ChannelsDrums = 2;
+            song.ChannelsDrumsStart = 0;
+
+            song.ChannelsBass = 2;
+            song.ChannelsBassStart = 2;
+
+            song.ChannelsGuitar = 2;
+            song.ChannelsGuitarStart = 4;
+
+            song.ChannelsTotal = 8;
+
+            song.Gender = rrSong.Gender;
+            song.FilePath = rrSong.FSBPath;
+            song.Multitrack = true;
+
+            return song;
         }
 
-        private void bandFuseWorker_DoWork(object sender, System.ComponentModel.DoWorkEventArgs e)
+        private async Task LoadRockRevolution(string file)
         {
-            var visualizer = Application.StartupPath + "\\visualizer\\";
-            var extracted_path = visualizer + "temp\\";
-
-            var didBacking = false;
-            var didBass = false;
-            var didDrums = false;
-            var didGuitar1 = false;
-            var didGuitar2 = false;
-            var didVocals = false;
-
-            foreach (var clt in cltFiles)
-            {
-                if (clt.EndsWith("\\back\\audio.clt") && !didBacking)
-                {
-                    Tools.ConvertBandFuse("audio", clt, extracted_path + "backing.wav");
-                    didBacking = true;
-                }
-                else if (clt.EndsWith("\\bass\\audio.clt") && !didBass)
-                {
-                    Tools.ConvertBandFuse("audio", clt, extracted_path + "bass.wav");
-                    didBass = true;
-                }
-                else if (clt.EndsWith("\\drums\\audio.clt") && !didDrums)
-                {
-                    Tools.ConvertBandFuse("audio", clt, extracted_path + "drums.wav");
-                    didDrums = true;
-                }
-                else if (clt.EndsWith("\\gtr1\\audio.clt") && !didGuitar1)
-                {
-                    Tools.ConvertBandFuse("audio", clt, extracted_path + "guitar_1.wav");
-                    didGuitar1 = true;
-                }
-                else if (clt.EndsWith("\\gtr2\\audio.clt") && !didGuitar2)
-                {
-                    Tools.ConvertBandFuse("audio", clt, extracted_path + "guitar_2.wav");
-                    didGuitar2 = true;
-                }
-                else if (clt.EndsWith("\\vox\\audio.clt") && !didVocals)
-                {
-                    Tools.ConvertBandFuse("audio", clt, extracted_path + "vocals.wav");
-                    didVocals = true;
-                }
-            }
-
-            wavFiles = Directory.GetFiles(extracted_path, "*.wav", SearchOption.TopDirectoryOnly);            
-        }
-
-        private async void bandFuseWorker_RunWorkerCompleted(object sender, System.ComponentModel.RunWorkerCompletedEventArgs e)
-        {
-            var visualizer = Application.StartupPath + "\\visualizer\\";
-            var extracted_path = visualizer + "temp\\";
-
-            picWorking.Visible = false;
-            if (!wavFiles.Any())
-            {
-                MessageBox.Show("Failed to decrypt the CLT audio, can't play this song", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!RockRevolutionSong.IsSongFile(file))
                 return;
-            }
-            isWAV = true;
 
-            if (allowAccessToBandFuse.Checked)
+            await loadDefaults().ConfigureAwait(true);
+
+            picWorking.Visible = true;
+
+            try
             {
-                Process.Start(extracted_path);
-            }
+                var rrSong = RockRevolutionSong.Read(file);
 
-            Height = maxHeight;
-            picPlayPause.Cursor = Cursors.Hand;
-            picStop.Cursor = Cursors.Hand;
-            PlaybackSeconds = picPreview.Tag.ToString() == "preview" ? 30.0 : 0.0;
-            await StartPlayback();
+                var song = CreateRockRevolutionMetadata(rrSong);
+
+                var workspace =
+                    CreateSongWorkSubfolder("rockrevolution");
+
+                var stems = await Task.Run(() =>
+                {
+                    if (!RockRevolutionAudio.IsFFmpegAvailable())
+                    {
+                        throw new InvalidOperationException(
+                            "FFmpeg is required for Rock Revolution playback.");
+                    }
+
+                    return RockRevolutionAudio.Decode(
+                        rrSong.FSBPath, workspace);
+
+                }).ConfigureAwait(true);
+
+                ConfigureLooseAudioFiles(
+                    stems.Values.ToArray());
+
+                Parser.Songs = new List<SongData> { song };
+
+                lblLyrics.Visible = false;
+
+                loadDTA();
+
+                await DownloadAlbumArt(new ArtworkRequest
+                {
+                    Artist = song.Artist,
+                    TrackTitle = song.Name,
+                    ReleaseYear = song.YearReleased
+                }).ConfigureAwait(true);
+
+                Height = maxHeight;
+
+                picPlayPause.Cursor = Cursors.Hand;
+                picStop.Cursor = Cursors.Hand;
+
+                if (picAutoPlay.Tag.ToString() == "autoplay")
+                {
+                    await StartPlayback().ConfigureAwait(true);
+                }
+            }
+            catch
+            {
+                StopPlayback();
+                ClearSongWorkFolder();
+
+                picPlayPause.Cursor = Cursors.No;
+                picStop.Cursor = Cursors.No;
+
+                throw;
+            }
+            finally
+            {
+                picWorking.Visible = false;
+            }
+        }
+
+        private async Task LoadGuitarPraise(string dpo)
+        {
+            await loadDefaults().ConfigureAwait(true);
+
+            picWorking.Visible = true;
+
+            try
+            {
+                var workspace =
+                    CreateSongWorkSubfolder("guitarpraise");
+
+                var gp = await Task.Run(() =>
+                {
+                    GuitarPraiseConverter.LoadSongDatabase(
+                        Path.Combine(Application.StartupPath,
+                            "bin", "GuitarPraiseSongs.xml"));
+
+                    var result = GuitarPraiseConverter.ReadSong(
+                        dpo, false);
+
+                    if (result == null)
+                    {
+                        throw new InvalidDataException(
+                            "Unable to read Guitar Praise song.");
+                    }
+
+                    var stems = new Dictionary<string, string>
+            {
+                { "backing", result.BackingAudioPath },
+                { "guitar", result.GuitarAudioPath },
+                { "bass", result.BassAudioPath }
+            };
+
+                    foreach (var stem in stems)
+                    {
+                        if (!File.Exists(stem.Value))
+                        {
+                            if (stem.Key == "backing")
+                            {
+                                throw new FileNotFoundException(
+                                    "Missing Guitar Praise backing audio.");
+                            }
+
+                            continue;
+                        }
+
+                        var output = Path.Combine(
+                            workspace, stem.Key + ".ogg");
+
+                        File.WriteAllBytes(output,
+                            GuitarPraiseConverter.DecodeAudio(
+                                stem.Value));
+                    }
+
+                    return result;
+
+                }).ConfigureAwait(true);
+
+                // Determine duration from the already decoded backing.
+                InitBass();
+
+                var backing = Path.Combine(
+                    workspace, "backing.ogg");
+
+                var stream = Bass.BASS_StreamCreateFile(
+                    backing, 0L, 0L,
+                    BASSFlag.BASS_STREAM_DECODE |
+                    BASSFlag.BASS_SAMPLE_FLOAT);
+
+                if (stream == 0)
+                {
+                    throw new InvalidDataException(
+                        "Unable to open Guitar Praise audio.");
+                }
+
+                try
+                {
+                    var bytes = Bass.BASS_ChannelGetLength(stream);
+
+                    if (bytes > 0)
+                    {
+                        gp.LengthMs = (int)Math.Round(
+                            Bass.BASS_ChannelBytes2Seconds(
+                                stream, bytes) * 1000.0);
+                    }
+                }
+                finally
+                {
+                    Bass.BASS_StreamFree(stream);
+                }
+
+                var song = new SongData();
+                song.Initialize();
+
+                song.Name = gp.Title;
+                song.Artist = gp.Artist;
+                song.Album = gp.Album;
+                song.YearReleased = gp.Year;
+                song.Length = gp.LengthMs;
+
+                song.InternalName = gp.SongID;
+                song.ShortName = gp.SongID;
+                song.ChartAuthor = "Digital Praise";
+                song.Genre = "Christian Rock";
+                song.FilePath = gp.BackingAudioPath;
+                song.Multitrack = true;
+
+                song.ChannelsGuitar = File.Exists(
+                    Path.Combine(workspace, "guitar.ogg")) ? 2 : 0;
+
+                song.ChannelsBass = File.Exists(
+                    Path.Combine(workspace, "bass.ogg")) ? 2 : 0;
+
+                Parser.Songs = new List<SongData> { song };
+
+                ConfigureLooseAudioFiles(
+                    Directory.GetFiles(workspace, "*.ogg"));
+
+                // Optional MIDI and lyrics.
+                var midi = Path.Combine(workspace, "notes.mid");
+
+                var converted = await Task.Run(() =>
+                    GuitarPraiseConverter.CreateMidi(gp, midi))
+                    .ConfigureAwait(true);
+
+                if (!converted)
+                {
+                    Tools.DeleteFile(midi);
+                }
+
+                ReadOptionalGameLyrics(song, midi);
+
+                // Preserve existing placeholder difficulty indicators.
+                if (MIDITools.MIDI_Chart.Guitar.ChartedNotes.Any())
+                {
+                    song.GuitarDiff = 1;
+                }
+
+                if (MIDITools.MIDI_Chart.Bass.ChartedNotes.Any())
+                {
+                    song.BassDiff = 1;
+                }
+
+                loadDTA();
+
+                // Prefer the game's supplied artwork.
+                if (File.Exists(gp.AlbumArtPath))
+                {
+                    getImage(gp.AlbumArtPath);
+                }
+                else
+                {
+                    await DownloadAlbumArt(new ArtworkRequest
+                    {
+                        Album = song.Album,
+                        TrackTitle = song.Name,
+                        Artist = song.Artist,
+                        ReleaseYear = song.YearReleased
+                    }).ConfigureAwait(true);
+                }
+
+                Height = maxHeight;
+                picPlayPause.Cursor = Cursors.Hand;
+                picStop.Cursor = Cursors.Hand;
+
+                if (picAutoPlay.Tag.ToString() == "autoplay")
+                {
+                    await StartPlayback().ConfigureAwait(true);
+                }
+            }
+            catch
+            {
+                StopPlayback();
+                ClearSongWorkFolder();
+
+                picPlayPause.Cursor = Cursors.No;
+                picStop.Cursor = Cursors.No;
+
+                throw;
+            }
+            finally
+            {
+                picWorking.Visible = false;
+            }
         }
 
         private void exportBandFuseAudio_Click(object sender, EventArgs e)
         {
             ShowSongSaveMessage((ToolStripMenuItem)(sender), "BandFuse");
-        }
-
-        private void allowAccessToBandFuse_Click(object sender, EventArgs e)
-        {
-            if (allowAccessToBandFuse.Checked)
-            {
-                MessageBox.Show("With this option enabled, Visualizer will open the temporary folder where the multitrack .wav files are located\nCopy them to another folder before you close Visualizer or they will be deleted!", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-        }                
+        }           
 
         private void exportYARGAudio_Click(object sender, EventArgs e)
         {
@@ -6268,7 +9166,23 @@ namespace Nautilus
 
         private double GetCorrectedTime()
         {
-            return PlaybackSeconds - ((double)BassBuffer / 1000) - ((double)Parser.Songs[0].PSDelay / 1000);
+            if (Parser.Songs == null || !Parser.Songs.Any())
+                return 0.0;
+
+            var song = Parser.Songs[0];
+
+            var time = PlaybackSeconds - (BassBuffer / 1000.0);
+
+            if (song.IsSoundSystem)
+            {
+                time += (song.AudioOffset + 1850) / 1000.0;
+            }
+            else
+            {
+                time -= song.PSDelay / 1000.0;
+            }
+
+            return time;
         }
 
         private string GetMusicNotes()
@@ -6374,57 +9288,86 @@ namespace Nautilus
             MessageBox.Show("With this option enabled, Visualizer won't play back the audio of your " + game + " song\nOnce it exports it to an audio file it will stop\nTo get started, drag/drop your song again\n\nIf you want to be able to play the songs instead, you must disable this option", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
-        private void fnfWorker_DoWork(object sender, System.ComponentModel.DoWorkEventArgs e)
+        private int CreateFortniteAudioStream(string audio)
         {
-            BassStream = fnfParser.m4aToBassStream(m4aFilePath, 10);//always 10 channels, no preview allowed here
-            if (BassStream == 0)
+            var flags = BASSFlag.BASS_STREAM_DECODE |
+                        BASSFlag.BASS_SAMPLE_FLOAT;
+
+            var extension = Path.GetExtension(audio)
+                .ToLowerInvariant();
+
+            if (extension == ".opus" || extension == ".fogg")
             {
-                MessageBox.Show("File '" + m4aFilePath + "' is not a valid input file", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                return;
+                return BassOpus.BASS_OPUS_StreamCreateFile(
+                    audio, 0L, 0L, flags);
             }
 
-            //this next bit is an ugly hack but temporary until Ian @ BASS implements a better solution
-            //writes the raw opus data to a temporary wav file (fastest encoder) and then reads it back in the StartPlayback function
-            BassEnc.BASS_Encode_Start(BassStream, tempFile, BASSEncode.BASS_ENCODE_PCM | BASSEncode.BASS_ENCODE_AUTOFREE, null, IntPtr.Zero);
-            while (true)
-            {
-                var buffer = new byte[20000];
-                var c = Bass.BASS_ChannelGetData(BassStream, buffer, buffer.Length);
-                if (c <= 0) break;
-            }
-            Bass.BASS_ChannelFree(BassStream);
-
-            isOpus = false;
-            isOgg = false;
-            isWAV = false;
-            isMP3 = false;
-            isM4A = true;            
-
-            Parser.Songs[0].ChannelsDrums = 2;
-            Parser.Songs[0].ChannelsBassStart = 0;
-            Parser.Songs[0].ChannelsBass = 2;
-            Parser.Songs[0].ChannelsBassStart = 2;
-            Parser.Songs[0].ChannelsGuitar = 2;
-            Parser.Songs[0].ChannelsGuitarStart = 4;
-            Parser.Songs[0].ChannelsVocals = 2;
-            Parser.Songs[0].ChannelsVocalsStart = 6;
-            Parser.Songs[0].ChannelsTotal = 10;
-            Parser.Songs[0].OriginalAttenuationValues = "";
-            Parser.Songs[0].AttenuationValues = "";
-            Parser.Songs[0].PanningValues = "";
-            Parser.Songs[0].PreviewStart = 30000;
+            return Bass.BASS_StreamCreateFile(
+                audio, 0L, 0L, flags);
         }
 
-        private async void fnfWorker_RunWorkerCompleted(object sender, System.ComponentModel.RunWorkerCompletedEventArgs e)
+        private bool ConfigureFortniteAudio(string audio)
         {
-            Height = maxHeight;
-            picPlayPause.Cursor = Cursors.Hand;
-            picStop.Cursor = Cursors.Hand;
-            picWorking.Visible = false;
-            PlaybackSeconds = picPreview.Tag.ToString() == "preview" ? 30.0 : 0.0;
-            updatePlaybackInstruments();
-            await StartPlayback();
-        }
+            InitBass();
+
+            var stream = CreateFortniteAudioStream(audio);
+
+            if (stream == 0)
+                return false;
+
+            try
+            {
+                var info = Bass.BASS_ChannelGetInfo(stream);
+
+                if (info == null || info.chans != 10)
+                    return false;
+
+                var song = Parser.Songs[0];
+
+                song.ChannelsDrums = 2;
+                song.ChannelsDrumsStart = 0;
+
+                song.ChannelsBass = 2;
+                song.ChannelsBassStart = 2;
+
+                song.ChannelsGuitar = 2;
+                song.ChannelsGuitarStart = 4;
+
+                song.ChannelsVocals = 2;
+                song.ChannelsVocalsStart = 6;
+
+                song.ChannelsKeys = 0;
+                song.ChannelsCrowd = 0;
+                song.ChannelsTotal = 10;
+
+                song.AttenuationValues = string.Join(
+                    " ", Enumerable.Repeat("0", 10));
+
+                song.OriginalAttenuationValues =
+                    song.AttenuationValues;
+
+                song.PanningValues = string.Join(
+                    " ", Enumerable.Repeat("-1 1", 5));
+
+                var length = Bass.BASS_ChannelGetLength(stream);
+
+                if (length > 0)
+                {
+                    song.Length = (int)Math.Round(
+                        Bass.BASS_ChannelBytes2Seconds(
+                            stream, length) * 1000.0);
+                }
+
+                fortniteAudioPath = audio;
+                isFortniteMultichannel = true;
+
+                return true;
+            }
+            finally
+            {
+                Bass.BASS_StreamFree(stream);
+            }
+        }        
 
         private void segoeUIToolStrip_Click(object sender, EventArgs e)
         {
@@ -6485,61 +9428,118 @@ namespace Nautilus
             picVisualizer.Invalidate();
         }
 
-        private void picLastFM_MouseClick(object sender, MouseEventArgs e)
+        private async void picLastFM_MouseClick(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left) return;
-            if ((string.IsNullOrEmpty(songArtist) && string.IsNullOrEmpty(txtArtist.Text)) || (string.IsNullOrEmpty(songAlbum) && string.IsNullOrEmpty(txtAlbum.Text)))
-            {
-                MessageBox.Show("Last.fm requires Artist and Album name", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (IsSongLoadInProgress || _videoClosing)
                 return;
-            }
-            if (string.IsNullOrEmpty(songArtist) && !string.IsNullOrEmpty(txtArtist.Text))
+
+            _loadingInput = true;
+            try
             {
-                songArtist = txtArtist.Text;
+                if (e.Button != MouseButtons.Left) return;
+                if (string.IsNullOrEmpty(songArtist) && !string.IsNullOrEmpty(txtArtist.Text))
+                {
+                    songArtist = txtArtist.Text;
+                }
+                else if (Parser.Songs != null && Parser.Songs.Count > 0)
+                {
+                    songArtist = Parser.Songs[0].Artist;
+                }
+                if (string.IsNullOrEmpty(songAlbum) && !string.IsNullOrEmpty(txtAlbum.Text))
+                {
+                    songAlbum = txtAlbum.Text;
+                }
+                else if (Parser.Songs != null && Parser.Songs.Count > 0)
+                {
+                    songAlbum = Parser.Songs[0].Album;
+                }
+                var songTitle = "";
+                if (!string.IsNullOrEmpty(txtSong.Text))
+                {
+                    songTitle = txtSong.Text;
+                }
+                else if (Parser.Songs != null && Parser.Songs.Count > 0)
+                {
+                    songTitle = Parser.Songs[0].Name;
+                }
+                var year = 0;
+                try
+                {
+                    year = Convert.ToInt16(txtYear.Text);
+                }
+                catch
+                {
+                    year = 0;
+                }
+                ArtworkRequest request = new ArtworkRequest
+                {
+                    Album = songAlbum,
+                    TrackTitle = songTitle,
+                    Artist = songArtist,
+                    ReleaseYear = year
+                };
+                await DownloadAlbumArt(request).ConfigureAwait(true);
             }
-            if (string.IsNullOrEmpty(songAlbum) && !string.IsNullOrEmpty(txtAlbum.Text))
+            catch { }
+            finally
             {
-                songAlbum = txtAlbum.Text;
+                _loadingInput = false;
             }
-            DownloadAlbumArt();
         }
 
-        private void exportAlbumArtFile_Click(object sender, EventArgs e)
+        private void exportAlbumArtFile_Click(
+    object sender, EventArgs e)
         {
-            if (picAlbumArt.Image == null)
+            if (RESOURCE_ALBUM_ART == null)
             {
-                MessageBox.Show("There is no image to export", Text, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+                MessageBox.Show(
+                    "There is no image to export",
+                    Text,
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Exclamation);
+
                 return;
             }
-            var sfd = new SaveFileDialog
+
+            using (var dialog = new SaveFileDialog
             {
                 InitialDirectory = Tools.CurrentFolder,
                 Filter = "PNG Image|*.png",
                 Title = "Export album art file...",
-            };
-            sfd.ShowDialog();
-            if (string.IsNullOrWhiteSpace(sfd.FileName)) return;
-            using (var memoryStream = new MemoryStream())
+                FileName = "album.png"
+            })
             {
-                // Save the image to the memory stream as PNG (no GDI+ Save called explicitly)
-                Bitmap bitmap = new Bitmap(picAlbumArt.Image);
-                bitmap.Save(memoryStream, ImageFormat.Png);
+                if (dialog.ShowDialog() != DialogResult.OK)
+                    return;
 
-                // Write the memory stream to a file
-                File.WriteAllBytes(sfd.FileName, memoryStream.ToArray());
+                using (var stream = new MemoryStream())
+                {
+                    RESOURCE_ALBUM_ART.Save(
+                        stream, ImageFormat.Png);
+
+                    File.WriteAllBytes(
+                        dialog.FileName, stream.ToArray());
+                }
             }
         }
 
-        private void autoplayMusicVideos_Click(object sender, EventArgs e)
+        private void autoplayMusicVideos_Click(
+            object sender, EventArgs e)
         {
             if (!autoplayMusicVideos.Checked)
             {
-                if (_mediaPlayer.IsPlaying)
-                {
-                    _mediaPlayer.Stop();
-                }
-                videoView.Visible = false;
+                StopSongVideo(false);
             }
+            else if (Bass.BASS_ChannelIsActive(BassMixer) ==
+                     BASSActive.BASS_ACTIVE_PLAYING)
+            {
+                PlayVideo();
+            }
+        }
+
+        private void exportGHWTDEAudio_Click(object sender, EventArgs e)
+        {
+            ShowSongSaveMessage((ToolStripMenuItem)(sender), "GHWT:DE");
         }
     }   
 }
