@@ -6,6 +6,69 @@ Developed by Nemo
 
 FEATURES / CHANGE LOG:
 
+v5.7.2
+
+ULTRASTAR CONVERTER
+- Added harmony export support for up to three singers in compatible versions of UltraStar Deluxe.
+- Fixed incorrect export of Rock Band's forced hyphenation (=) lyric markers.
+
+VISUALIZER
+- Added support for Rock Band 4 PS4 songs packaged as FPKG (.pkg) files.
+- Added support for Rock Revolution, including multitrack audio playback, independent instrument stem controls, song metadata, instrument difficulty ratings and automatic album artwork retrieval.
+- Added support for the original Rocksmith (2012 PC release) .dat files, including synchronized lyrics and Pro Guitar and Pro Bass difficulty ratings.
+- Completely modernized Rocksmith 2014 (.psarc) support with native archive processing, improved audio playback, synchronized lyrics and instrument difficulty ratings, eliminating reliance on the legacy Rocksmith toolkit.
+- Added support for UltraStar Deluxe (.txt) songs with synchronized lyrics and OGG, MP3 or WAV audio.
+- Added support for Guitar Praise (.dpo) songs, including synchronized lyrics and independent instrument stem controls.
+- Improved Power Gig: Rise of the SixString support with synchronized lyrics, automatic retrieval of missing album artwork and significantly faster playback preparation through native XMA decoding.
+- Completely overhauled BandFuse: Rock Legends support with native CLT audio playback, independent instrument stem controls, native metadata and album artwork processing, synchronized lyrics and instrument difficulty ratings. Eliminated the need for SongFuse and intermediate WAV files.
+- Modernized DJ Hero and DJ Hero 2 audio playback with native FSB audio decoding, significantly reducing playback preparation time.
+- Improved Guitar Hero World Tour: Definitive Edition support with more efficient audio extraction and decoding.
+- Overhauled Fortnite Festival support with more efficient Opus audio processing, improved multitrack playback and metadata handling.
+- Expanded compatibility with Clone Hero, YARG, Fret Smasher and Sound System songs, including improved metadata, audio format and lyric handling.
+- Improved background video support, including song.ini video declarations, automatic video file detection, video offsets, seeking and playback synchronization.
+- Improved Rock Band Wii support, including direct drag-and-drop of both meta and song folders.
+- Improved Rock Band playback consistency across Xbox 360, PS3, Wii and PS4 song formats.
+- Reworked numerous internal audio preparation, mixing, seeking and playback routines for improved performance, reliability and consistency with cPlayer.
+- Improved temporary file management and resource cleanup when switching between songs and game formats.
+- Replaced Last.fm's album artwork API with Apple's iTunes API.
+- Eliminated several legacy external audio processing utilities, including ToWAV, XMASH and SongFuse.
+- Made Onyx an optional external dependency for processing packaged Power Gig DLC. Previously extracted Power Gig songs remain supported without Onyx.
+
+PS3 CONVERTER
+- Removed obsolete Rock Band CON-to-PS3 conversion functionality and legacy MIDI-to-EDAT encryption tools.
+- Removed associated legacy dependencies.
+- Retained existing PS3 song management, conversion and repair utilities.
+- Updated the Onyx GitHub link to allow users to access the recommended alternative for CON-to-PS3 conversion without closing the PS3 Converter.
+
+QUICK PACK EDITOR
+- Added support for extracting and depacking PS4 FPKG packages into individual song packages.
+
+CLONE HERO CONVERTER
+- Improved SNG and YARG archive processing, extraction reliability and error handling.
+
+SETLIST MANAGER
+- Improved reliability and error handling when importing songs and processing archived song formats.
+
+CON/RBA CONVERTER
+- Restored access to the previously hidden converter using the -rbaconv command-line argument.
+
+LIBFORGE
+- Expanded PS4 MIDI format compatibility beyond 0x10 to accommodate 0x0D, 0x0E and other format versions. Optimized for Nautilus and cPlayer compatibility; may affect external Rock Band 3 CON creation workflows.
+
+DTA PARSER
+- Improved compatibility with song.ini metadata across multiple rhythm games.
+- Improved parsing of instrument difficulties, vocal part counts, track numbers and audio channel assignments.
+- Added improved handling of video declarations and timing offsets.
+- Improved compatibility with Rock Band DTA formatting variations.
+- Various additional parsing improvements and bug fixes.
+
+MISCELLANEOUS
+- Removed obsolete third-party libraries, external executables and associated dependencies, reducing the overall distribution footprint.
+- Removed the obsolete Microsoft Excel Interop dependency.
+- Resolved numerous compiler warnings and modernized legacy code throughout Nautilus.
+
+---
+
 v5.7.1
 
 VISUALIZER
@@ -27,7 +90,7 @@ GENERAL
 
 ---
 
-v5.7.0 – THE BEATLES ARE HERE!
+v5.7.0 - THE BEATLES ARE HERE!
 
 We now have full audio decryption support for The Beatles: Rock Band songs!
 
@@ -55,20 +118,20 @@ A huge thank-you also goes to InvoxiPlayGames for granting me permission to inte
 In addition to these major improvements, this release includes the following changes:
 
 CLONE HERO CONVERTER
-- Added support for transferring the `vocal_gender` tag from `songs.dta` to `song.ini` – as requested by zachpepsin.
+- Added support for transferring the `vocal_gender` tag from `songs.dta` to `song.ini` - as requested by zachpepsin.
 
 ULTRASTAR CONVERTER BETA
-- Replaced Rock Band's `+` vocal slide marker with `~` for better display in UltraStar and similar games – as requested by PapaMuerte.
-- Improved handling of special characters in artist and song names that could previously cause the converter to fail – as requested by AllenNZ.
+- Replaced Rock Band's `+` vocal slide marker with `~` for better display in UltraStar and similar games - as requested by PapaMuerte.
+- Improved handling of special characters in artist and song names that could previously cause the converter to fail - as requested by AllenNZ.
 
 SAVE FILE IMAGE EDITOR
-- Improved handling of RB3DX `band3` files. The editor now displays a warning instead of throwing an error when attempting to modify these files – as requested by Mazzocchi.
+- Improved handling of RB3DX `band3` files. The editor now displays a warning instead of throwing an error when attempting to modify these files - as requested by Mazzocchi.
 
 BATCH PROCESSOR
 - Merged a pull request from gabrielpaquette98 adding a "Change rating to Family Friendly" checkbox. This rating is required for songs to load in LEGO Rock Band.
 
 STEMS ISOLATOR
-- Added an option to ignore attenuation values when splitting audio stems – as requested by SonicSBL.
+- Added an option to ignore attenuation values when splitting audio stems - as requested by SonicSBL.
 - Removed the obsolete option to prepare a CON file for audio recording, as it is no longer necessary with full audio decryption support.
 - Fixed a bug that could incorrectly assign audio channels to instruments, particularly in Rock Band 3 songs.
 
@@ -76,7 +139,7 @@ CON EXPLORER
 - Merged a pull request from AARP41298 adding a search bar with support for searching across multiple files.
 
 BATCH RENAMER
-- Added the ability to remember all settings between sessions – as requested by jiscord.
+- Added the ability to remember all settings between sessions - as requested by jiscord.
 
 QUICK PACK EDITOR
 - Added support for dePACKing PS3 PKG packs into individual song PKG files, just like Nautilus already does with Xbox 360 CON packs. Simply load a PKG pack and click dePACK.
@@ -3168,7 +3231,7 @@ X360 LIBRARY
 
 v1.3.0
 VISUALIZER (NEW!)
-– Just drag and drop your song into it and save the image locally and/or to imgur.com in seconds!
+- Just drag and drop your song into it and save the image locally and/or to imgur.com in seconds!
 
 ALBUM ART CONVERTER
 - mipmaps enabled again in Album Art Converter due to feedback that the song difficulty smaller icons weren’t working well
@@ -3183,7 +3246,7 @@ PACK CREATOR
 - updated code that should yield faster packages and less errors
 
 GENERAL
-- added option to drag and drop up to 10 files at a time to the main form (to open in Package Explorer) – by request of C16
+- added option to drag and drop up to 10 files at a time to the main form (to open in Package Explorer) - by request of C16
 - made small design changes throughout the whole program and further optimizing of the code
 
 ----------
